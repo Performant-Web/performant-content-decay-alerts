@@ -33,6 +33,9 @@ final class Plugin {
 		Jobs\CheckJob::register();
 		Schedule::register();
 		Rest::register();
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			Cli::register();
+		}
 		if ( is_admin() ) {
 			Admin\Screen::register();
 		}

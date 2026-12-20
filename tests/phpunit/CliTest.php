@@ -1,0 +1,200 @@
+<?php
+/**
+ * Cli: wp performant-decay check and list, and their exit codes (SPEC §8 F7).
+ *
+ * @package Performant\ContentDecayAlerts
+ */
+
+namespace Performant\ContentDecayAlerts\Tests;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Performant\ContentDecayAlerts\Cli;
+use Performant\ContentDecayAlerts\Core\Events;
+use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Google\Client;
+use Performant\ContentDecayAlerts\Google\Credentials;
+use Performant\ContentDecayAlerts\Jobs\CheckJob;
+use Performant\ContentDecayAlerts\Lifecycle;
+use Performant\ContentDecayAlerts\Pages;
+use Performant\ContentDecayAlerts\Status;
+use WP_CLI;
+use WP_UnitTestCase;
+
+require_once dirname( __DIR__ ) . '/fixtures/seed-report.php';
+require_once dirname( __DIR__ ) . '/fixtures/decay-lab/DecayLab.php';
+require_once dirname( __DIR__ ) . '/fixtures/wp-cli-fake.php';
+
+/**
+ * Runs the commands against the seeded basic report and the decay lab, with a stand-in for WP-CLI's output.
+ */
+class CliTest extends WP_UnitTestCase {
+
+	private const COLUMNS = array( 'url', 'status', 'hint', 'clicks', 'clicks_previous', 'clicks_year_ago', 'clicks_lost', 'impressions', 'position', 'flagged_since' );
+
+	public function set_up() {
+		parent::set_up();
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->drop();
+		delete_option( Lifecycle::VERSION_OPTION );
+		delete_option( Jobs::OPTION );
+		delete_option( Events::OPTION );
+		delete_option( Status::STATE_OPTION );
+		Lifecycle::install();
+		$this->set_permalink_structure( '/%postname%/' );
+		Client::$sleep = static function () {};
+		( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
+		CheckJob::register();
+		CheckJob::$clock = static fn() => new DateTimeImmutable( '2026-12-19 12:00:00', new DateTimeZone( 'UTC' ) );
+		WP_CLI::reset();
+	}
+
+	public function tear_down() {
+		DecayLab::stop();
+		CheckJob::$clock = null;
+		Client::$sleep   = 'usleep';
+		foreach ( array( Jobs::OPTION, Jobs::LOCK, Events::OPTION, Status::STATE_OPTION, Pages::REPORT_OPTION, Credentials::OPTION, Credentials::PROPERTY_OPTION, 'perfdecay_weekly', 'perfdecay_email' ) as $option ) {
+			delete_option( $option );
+		}
+		delete_transient( Credentials::TOKEN_TRANSIENT );
+		$this->drop();
+		parent::tear_down();
+	}
+
+	private function drop(): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Lifecycle::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
+	}
+
+	private function connect(): void {
+		update_option(
+			Credentials::OPTION,
+			array(
+				'client_email' => 'lab@example.iam.gserviceaccount.com',
+				'private_key'  => '-----BEGIN PRIVATE KEY-----unused',
+			),
+			false
+		);
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.com', false );
+		set_transient(
+			Credentials::TOKEN_TRANSIENT,
+			array(
+				'token' => 'tok',
+				'for'   => 'lab@example.iam.gserviceaccount.com',
+			),
+			3600
+		);
+	}
+
+	/**
+	 * Run a command; the exit code, or 0 when it returned.
+	 *
+	 * @param string $method check or list_.
+	 * @param array  $flags  The flags.
+	 */
+	private function run_cli( string $method, array $flags = array() ): int {
+		try {
+			( new Cli() )->$method( array(), $flags );
+		} catch ( \PerfdecayCliExit $e ) {
+			return $e->getCode();
+		}
+		return 0;
+	}
+
+	private function paths(): array {
+		return array_map( static fn( $r ) => wp_parse_url( $r['url'], PHP_URL_PATH ), WP_CLI::$printed['items'] );
+	}
+
+	private function everything_said(): string {
+		return wp_json_encode( array( WP_CLI::$said, WP_CLI::$printed ) );
+	}
+
+	public function test_list_csv_has_the_ten_columns_and_the_four_flagged_rows(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$this->assertSame( 0, $this->run_cli( 'list_', array( 'format' => 'csv' ) ) );
+
+		$this->assertSame( 'csv', WP_CLI::$printed['format'] );
+		$this->assertSame( self::COLUMNS, WP_CLI::$printed['fields'] );
+		$handle = fopen( 'php://memory', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		fputcsv( $handle, WP_CLI::$printed['fields'] );
+		foreach ( WP_CLI::$printed['items'] as $item ) {
+			$this->assertSame( self::COLUMNS, array_keys( $item ) );
+			fputcsv( $handle, $item );
+		}
+		rewind( $handle );
+		$lines = array_map( 'str_getcsv', explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
+		$this->assertCount( 5, $lines );
+		$this->assertCount( 10, $lines[1] );
+		$this->assertSame( array( '/gone/', '/guide-a/', '/guide-b/', '/new-post/' ), $this->paths() );
+	}
+
+	public function test_list_steady_is_in_report_order(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$this->assertSame( 0, $this->run_cli( 'list_', array( 'status' => 'steady', 'format' => 'json' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		$this->assertSame( array( '/growing/', '/steady/' ), $this->paths() );
+	}
+
+	public function test_list_without_a_report_is_empty_and_succeeds(): void {
+		$this->assertSame( 0, $this->run_cli( 'list_' ) );
+		$this->assertSame( array(), WP_CLI::$printed['items'] );
+	}
+
+	public function test_list_wrong_arguments_exit_2(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$this->assertSame( 2, $this->run_cli( 'list_', array( 'status' => 'nonsense' ) ) );
+		$this->assertStringContainsString( 'Unknown status: nonsense', WP_CLI::$said[0][1] );
+		WP_CLI::reset();
+		$this->assertSame( 2, $this->run_cli( 'list_', array( 'format' => 'xml' ) ) );
+		$this->assertNull( WP_CLI::$printed );
+	}
+
+	public function test_check_without_a_key_requests_nothing_and_exits_1(): void {
+		DecayLab::start( 'basic' );
+		$this->assertSame( 1, $this->run_cli( 'check' ) );
+		$this->assertStringContainsString( 'Google is not connected', WP_CLI::$said[0][1] );
+		$this->assertSame( array(), DecayLab::requests() );
+	}
+
+	public function test_check_connected_finishes_with_the_report_and_four_requests(): void {
+		$this->connect();
+		DecayLab::start( 'basic' );
+		$this->assertSame( 0, $this->run_cli( 'check' ) );
+		$this->assertCount( 4, DecayLab::requests() );
+		$this->assertSame( '2026-12-17', Pages::report()['end'] );
+		$this->assertSame( 'success', WP_CLI::$said[0][0] );
+		$this->assertStringContainsString( 'Report of', WP_CLI::$said[0][1] );
+		$this->assertTrue( WP_CLI::$finished );
+		$this->assertLessThanOrEqual( 5, WP_CLI::$ticks );
+		$this->assertStringNotContainsString( 'PRIVATE KEY', $this->everything_said() );
+		$this->assertStringNotContainsString( 'lab@example.iam', $this->everything_said() );
+	}
+
+	public function test_check_stopped_by_google_exits_1_with_the_headers_words(): void {
+		$this->connect();
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '403' );
+		$this->assertSame( 1, $this->run_cli( 'check' ) );
+		$this->assertStringContainsString( 'The key no longer has access to this property', WP_CLI::$said[0][1] );
+		$this->assertStringNotContainsString( 'PRIVATE KEY', $this->everything_said() );
+	}
+
+	public function test_check_while_a_job_runs_exits_1(): void {
+		$this->connect();
+		DecayLab::start( 'basic' );
+		$this->assertIsString( Jobs::start( 'check', array( 'trigger' => 'now' ) ) );
+		$this->assertSame( 1, $this->run_cli( 'check' ) );
+		$this->assertSame( 'Another check or import is running.', WP_CLI::$said[0][1] );
+	}
+
+	public function test_check_sends_no_email_even_with_both_switches_on(): void {
+		$this->connect();
+		update_option( 'perfdecay_weekly', 1 );
+		update_option( 'perfdecay_email', 1 );
+		update_option( 'admin_email', 'owner@example.com' );
+		reset_phpmailer_instance();
+		DecayLab::start( 'basic' );
+		$this->assertSame( 0, $this->run_cli( 'check' ) );
+		$this->assertEmpty( tests_retrieve_phpmailer_instance()->mock_sent );
+	}
+}
