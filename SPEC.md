@@ -414,7 +414,7 @@ Indexes: unique (`url_hash`, `gen`); (`gen`, `status`, `lost`); (`gen`, `cur_cli
 | Google property | option `perfdecay_google_property` (autoload off) | none | yes |
 | Google access token | transient `perfdecay_google_token`, 55 minutes | none | yes |
 | The report's facts (F3 step 4) | option `perfdecay_report` (autoload off, one JSON object) | empty | yes unless "Keep data" |
-| Run state: the last check's result, reason and time; the stored failure reason behind the header (F3); `last_finished_check_at`; `last_import_result` (`finished`, `no-pages` or `file-lost`, with its time); whether this week's retry was used; when a check was last tried; whether the "can't read" email was sent; whether the last email failed | option `perfdecay_state` (autoload off, one JSON object) | empty | yes |
+| Run state: the last check's result, reason and time; the stored failure reason behind the header (F3); `last_finished_check_at`; `last_import_result` (`finished`, `no-pages` or `file-lost`, with its time); whether this week's retry was used; when a check was last tried; when the weekly check was last switched on (`weekly_on_at`); whether the "can't read" email was sent; whether the last email failed | option `perfdecay_state` (autoload off, one JSON object) | empty | yes |
 | Job progress, the running job's cursor (step, period, `startRow`, the cut flags, failures in a row) | CORE C5 | none | yes |
 | The weekly event and its one retry | WP-Cron events (`perfdecay_weekly_check`, and a single event for the retry); only the job batches use CORE C5 | not scheduled | yes |
 | Page rows | table `{prefix}perfdecay_pages` | empty | yes unless "Keep data" |
