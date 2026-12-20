@@ -71,6 +71,19 @@ class StringsTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_the_screen_script_translates_every_sentence() {
+		$js = implode( '', file( dirname( __DIR__, 2 ) . '/assets/screen.js' ) );
+		$this->assertSame( array(), $this->untranslated_sentences( $js ) );
+	}
+
+	public function test_the_sentence_scanner_finds_an_untranslated_one() {
+		$this->assertNotSame( array(), $this->untranslated_sentences( "notice( id, 'Something went wrong.' );" ) );
+		$this->assertSame(
+			array(),
+			$this->untranslated_sentences( "i18n.__( 'Something went wrong.', 'performant-content-decay-alerts' );" )
+		);
+	}
+
 	public function test_no_source_calls_a_post_writer() {
 		foreach ( $this->repo_files() as $name => $text ) {
 			$this->assertSame( array(), $this->post_writer_calls( $text ), $name );
@@ -96,6 +109,18 @@ class StringsTest extends WP_UnitTestCase {
 			}
 		}
 		return array_merge( $found, $this->post_writer_calls( $text ) );
+	}
+
+	/**
+	 * Single-quoted English sentences (a capital, then a space and a word) outside an i18n call.
+	 *
+	 * @param string $js Script text.
+	 * @return string[]
+	 */
+	private function untranslated_sentences( string $js ): array {
+		$js = preg_replace( "/i18n\\s*\\.\\s*(?:__|_n|sprintf)\\(\\s*'(?:[^'\\\\]|\\\\.)*'/", '', $js );
+		preg_match_all( "/'([A-Z][a-z]+ [^']*)'/", $js, $found );
+		return $found[1];
 	}
 
 	/**
