@@ -321,8 +321,9 @@ class CheckJobTest extends WP_UnitTestCase {
 	 * @param string $mode   The lab's failure mode.
 	 * @param int    $times  How many answers fail.
 	 * @param string $reason The stop reason.
+	 * @param string $header The status header's text (SPEC F3).
 	 */
-	public function test_every_failed_answer_stops_with_its_reason( string $mode, int $times, string $reason ) {
+	public function test_every_failed_answer_stops_with_its_reason( string $mode, int $times, string $reason, string $header ) {
 		list( $report, $live ) = $this->with_report();
 		$this->use_real_key();
 		$this->fail_on_first_read( $mode, $times );
@@ -336,20 +337,28 @@ class CheckJobTest extends WP_UnitTestCase {
 		$this->assertSame( $reason, $state['failure']['reason'] );
 		$this->assertSame( 'refused' === $reason ? 'Decay lab: bad request' : '', $state['failure']['message'] );
 		$this->assertSame( 'access' === $reason ? 'red' : 'amber', Status::header()['colour'] );
+		$this->assertSame( $header, Status::header()['text'] );
+		if ( 'access' === $reason ) {
+			$this->assertStringStartsWith( 'In Search Console → Settings → Users and permissions, check that ', Status::header()['fix'] );
+		}
 		$summary = array_filter( Events::lines( 50 ), static fn( $e ) => 'check' === $e['kind'] );
 		$this->assertCount( 1, $summary );
 		$this->assertSame( $reason, array_values( $summary )[0]['code'] );
 	}
 
 	public static function stops(): array {
+		$quota       = "Google's limit for this property is used up for now. Try again in 15 minutes.";
+		$access      = 'The key no longer has access to this property';
+		$unreachable = "Google isn't answering. Try again later.";
 		return array(
-			'400'        => array( '400', PHP_INT_MAX, 'refused' ),
-			'403'        => array( '403', PHP_INT_MAX, 'access' ),
-			'403-quota'  => array( '403-quota', PHP_INT_MAX, 'quota' ),
-			'429'        => array( '429', PHP_INT_MAX, 'quota' ),
-			'500 x3'     => array( '500', PHP_INT_MAX, 'unreachable' ),
-			'timeout'    => array( 'timeout', PHP_INT_MAX, 'unreachable' ),
-			'401 always' => array( '401', PHP_INT_MAX, 'access' ),
+			'400'         => array( '400', PHP_INT_MAX, 'refused', 'Google refused the request: Decay lab: bad request' ),
+			'403'         => array( '403', PHP_INT_MAX, 'access', $access ),
+			'403-quota'   => array( '403-quota', PHP_INT_MAX, 'quota', $quota ),
+			'429'         => array( '429', PHP_INT_MAX, 'quota', $quota ),
+			'500 x3'      => array( '500', PHP_INT_MAX, 'unreachable', $unreachable ),
+			'timeout'     => array( 'timeout', PHP_INT_MAX, 'unreachable', $unreachable ),
+			'not-json x3' => array( 'not-json', PHP_INT_MAX, 'unreachable', $unreachable ),
+			'401 always'  => array( '401', PHP_INT_MAX, 'access', $access ),
 		);
 	}
 
@@ -386,12 +395,14 @@ class CheckJobTest extends WP_UnitTestCase {
 		delete_transient( Credentials::TOKEN_TRANSIENT );
 		DecayLab::start( 'basic' );
 		$this->assertSame( array( 'result' => 'no-openssl' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		$this->assertSame( "PHP's openssl extension is missing on this server, so the Google key can't be used. Ask your host to enable it.", Status::header()['text'] );
 		Credentials::assume_openssl( null );
 	}
 
 	public function test_an_empty_set_stops_as_no_data() {
 		$this->assertSame( array( 'result' => 'no-data' ), $this->run_check( 'empty' ) );
 		$this->assertSame( 'no-data', Status::state()['failure']['reason'] );
+		$this->assertSame( 'Search Console has no data for this property yet. A new property can take up to a week.', Status::header()['text'] );
 		$this->assertSame( 0, $this->staged() );
 	}
 
@@ -404,6 +415,50 @@ class CheckJobTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( '@', wp_json_encode( array_column( $lines, 'data' ) ) );
 		$this->assertStringNotContainsString( 'example.com', wp_json_encode( array_column( $lines, 'data' ) ) );
 		$this->assertStringNotContainsString( 'http', wp_json_encode( array_column( $lines, 'data' ) ) );
+	}
+
+	public function test_a_200_that_is_not_json_is_logged_as_not_json() {
+		$this->fail_on_first_read( 'not-json', 3 );
+		$this->assertSame( array( 'result' => 'unreachable' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		$google = array_values( array_filter( Events::lines( 50 ), static fn( $e ) => 'google' === $e['kind'] ) );
+		$this->assertCount( 3, $google );
+		foreach ( $google as $line ) {
+			$this->assertSame( 'not-json', $line['code'] );
+			$this->assertSame( 'failed', $line['result'] );
+			$this->assertSame( 'read', $line['data']['step'] );
+		}
+		$this->assertCount( 3, $this->page_requests() );
+	}
+
+	public function test_a_500_on_the_dates_request_is_repeated_and_the_check_finishes() {
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '500', 1 );
+		$this->assertSame( array( 'result' => 'finished' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		$requests = DecayLab::requests();
+		$this->assertSame( array( 'date' ), $requests[0]['body']['dimensions'] );
+		$this->assertSame( array( 'date' ), $requests[1]['body']['dimensions'] );
+		$google = array_values( array_filter( Events::lines( 50 ), static fn( $e ) => 'google' === $e['kind'] ) );
+		$this->assertCount( 1, $google );
+		$this->assertSame( 'http-500', $google[0]['code'] );
+		$this->assertSame( 'dates', $google[0]['data']['step'] );
+		$this->assertNull( Status::state()['failure'] );
+	}
+
+	public function test_last_tried_at_is_written_by_the_first_dates_batch_only() {
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '500', 1 );
+		$before = time();
+		$out    = CheckJob::batch( array(), array( 'trigger' => 'cli' ) );
+		$this->assertSame( 'dates', $out['cursor']['step'] ?? 'dates' );
+		$tried = (int) Status::state()['last_tried_at'];
+		$this->assertGreaterThanOrEqual( $before, $tried );
+		$this->assertLessThanOrEqual( time(), $tried );
+
+		// A marker the second batch would overwrite if it wrote the time again.
+		Status::update_state( array( 'last_tried_at' => 1 ) );
+		$out = CheckJob::batch( $out['cursor'], array( 'trigger' => 'cli' ) );
+		$this->assertSame( 'read', $out['cursor']['step'] );
+		$this->assertSame( 1, (int) Status::state()['last_tried_at'] );
 	}
 
 	public function test_a_finished_check_clears_an_earlier_failure() {
@@ -442,5 +497,70 @@ class CheckJobTest extends WP_UnitTestCase {
 		$state = Status::state();
 		$this->assertSame( 'cancelled', $state['last_check']['result'] );
 		$this->assertSame( 'quota', $state['failure']['reason'] );
+		$checks = array_values( array_filter( Events::lines( 50 ), static fn( $e ) => 'check' === $e['kind'] ) );
+		$this->assertCount( 1, $checks );
+		$this->assertSame( 'cancelled', $checks[0]['code'] );
+		$this->assertSame( 'cancelled', $checks[0]['result'] );
+	}
+
+	/**
+	 * A finished report and an earlier quota failure, then a check that has staged the current period.
+	 *
+	 * @param callable|null $on_request The lab's listener.
+	 * @return array{0:mixed,1:array,2:string} The report option, the live rows and the job id.
+	 */
+	private function interrupted_setup( ?callable $on_request = null ): array {
+		list( $report, $live ) = $this->with_report();
+		Status::update_state(
+			array(
+				'failure' => array(
+					'reason'  => 'quota',
+					'message' => '',
+					'time'    => 1,
+				),
+			)
+		);
+		DecayLab::start( 'basic', $on_request );
+		return array( $report, $live, (string) CheckJob::start( 'now' ) );
+	}
+
+	private function assert_interrupted( $report, array $live, string $why ): void {
+		$this->assertSame( $report, get_option( Pages::REPORT_OPTION ) );
+		$this->assertSame( $live, $this->live() );
+		$this->assertSame( 0, $this->staged() );
+		$this->assertNull( Jobs::status() );
+		$state = Status::state();
+		$this->assertSame( 'stopped', $state['last_check']['result'] );
+		$this->assertSame( $why, $state['last_check']['reason'] );
+		$this->assertSame( 'quota', $state['failure']['reason'] );
+		$this->assertCount( 0, array_filter( Events::lines( 50 ), static fn( $e ) => 'check' === $e['kind'] ) );
+	}
+
+	public function test_a_batch_that_throws_cleans_up_and_keeps_the_old_failure() {
+		$pages                      = 0;
+		list( $report, $live, $id ) = $this->interrupted_setup(
+			static function ( array $request ) use ( &$pages ) {
+				if ( in_array( 'page', $request['body']['dimensions'] ?? array(), true ) && 2 === ++$pages ) {
+					throw new \RuntimeException( 'Decay lab: crash' );
+				}
+			}
+		);
+		Jobs::run_batch( $id );
+		Jobs::run_batch( $id );
+		$this->assertGreaterThan( 0, $this->staged() );
+		Jobs::run_batch( $id );
+
+		$this->assertSame( 2, $pages );
+		$this->assert_interrupted( $report, $live, 'crashed' );
+	}
+
+	public function test_deactivation_mid_check_cleans_up_and_keeps_the_old_failure() {
+		list( $report, $live, $id ) = $this->interrupted_setup();
+		Jobs::run_batch( $id );
+		Jobs::run_batch( $id );
+		$this->assertGreaterThan( 0, $this->staged() );
+		Lifecycle::deactivate_site();
+
+		$this->assert_interrupted( $report, $live, 'deactivated' );
 	}
 }

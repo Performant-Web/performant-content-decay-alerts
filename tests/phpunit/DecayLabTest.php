@@ -190,6 +190,15 @@ class DecayLabTest extends WP_UnitTestCase {
 		$this->assertCount( 2, DecayLab::requests() );
 	}
 
+	public function test_not_json_answers_200_with_a_body_that_is_not_json() {
+		DecayLab::start( 'basic' );
+		DecayLab::fail( 'not-json', 1 );
+		$response = $this->query( array( 'dimensions' => array( 'date' ) ) );
+		$this->assertSame( 200, wp_remote_retrieve_response_code( $response ) );
+		$this->assertSame( '<html>Service unavailable</html>', wp_remote_retrieve_body( $response ) );
+		$this->assertNull( json_decode( wp_remote_retrieve_body( $response ), true ) );
+	}
+
 	public function test_token_modes() {
 		DecayLab::token();
 		$ok = wp_remote_post( 'https://oauth2.googleapis.com/token', array( 'body' => array( 'a' => 'b' ) ) );

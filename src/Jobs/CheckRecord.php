@@ -48,12 +48,15 @@ final class CheckRecord {
 	 * @param string              $period The period being read, or an empty string.
 	 */
 	public static function failed_call( array $answer, string $step, string $period ): void {
-		$code = (int) ( $answer['code'] ?? 0 );
-		if ( $code > 0 ) {
+		$code    = (int) ( $answer['code'] ?? 0 );
+		$message = (string) ( $answer['message'] ?? '' );
+		if ( 'Google did not answer with JSON' === $message ) {
+			// Google\Client passes a 200 whose body isn't JSON along with its code; the body is what failed.
+			$label = 'not-json';
+		} elseif ( $code > 0 ) {
 			$label = 'http-' . $code;
 		} else {
-			$label = str_contains( (string) ( $answer['message'] ?? '' ), 'JSON' ) ? 'not-json' : 'connection';
-			$label = str_contains( strtolower( (string) ( $answer['message'] ?? '' ) ), 'timed out' ) ? 'timeout' : $label;
+			$label = str_contains( strtolower( $message ), 'timed out' ) ? 'timeout' : 'connection';
 		}
 		Events::record(
 			'google',
