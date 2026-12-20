@@ -38,6 +38,7 @@ final class Plugin {
 		}
 		if ( is_admin() ) {
 			Admin\Screen::register();
+			add_filter( 'debug_information', array( Status::class, 'site_health' ) );
 		}
 
 		/**
