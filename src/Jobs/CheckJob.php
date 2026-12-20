@@ -18,6 +18,7 @@ use Performant\ContentDecayAlerts\Google\Token;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Periods;
 use Performant\ContentDecayAlerts\Rule;
+use Performant\ContentDecayAlerts\Schedule;
 use Performant\ContentDecayAlerts\Status;
 
 /**
@@ -104,6 +105,7 @@ final class CheckJob {
 		} else {
 			self::swap( $cursor );
 			CheckRecord::finished( $cursor );
+			Schedule::after_check( $cursor['trigger'], 'finished' );
 			return array(
 				'cursor'   => $cursor,
 				'progress' => self::progress( $cursor ),
@@ -113,6 +115,7 @@ final class CheckJob {
 		}
 		if ( isset( $cursor['stop'] ) ) {
 			CheckRecord::stopped( $cursor, $cursor['stop'], (string) ( $cursor['stop_message'] ?? '' ) );
+			Schedule::after_check( $cursor['trigger'], $cursor['stop'] );
 			return array(
 				'cursor'   => $cursor,
 				'progress' => self::progress( $cursor ),
