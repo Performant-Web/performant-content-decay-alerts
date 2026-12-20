@@ -46,6 +46,13 @@ final class DecayLab {
 	private static $on_request = null;
 
 	/**
+	 * Failures queued by fail(): mode and how many answers are left.
+	 *
+	 * @var array{mode: string, left: int}|null
+	 */
+	private static $failure = null;
+
+	/**
 	 * Start answering from a set.
 	 *
 	 * @param string        $name       Set file name without .php.
@@ -66,6 +73,20 @@ final class DecayLab {
 		self::$set        = null;
 		self::$requests   = array();
 		self::$on_request = null;
+		self::$failure    = null;
+	}
+
+	/**
+	 * Make the next answers fail: 400, 401, 403, 403-quota, 429, 500 or timeout.
+	 *
+	 * @param string $mode  The failure.
+	 * @param int    $times How many answers fail before normal service resumes.
+	 */
+	public static function fail( string $mode, int $times = PHP_INT_MAX ): void {
+		self::$failure = array(
+			'mode' => $mode,
+			'left' => $times,
+		);
 	}
 
 	/**
@@ -106,11 +127,46 @@ final class DecayLab {
 			call_user_func( self::$on_request, end( self::$requests ) );
 		}
 
+		if ( null !== self::$failure && self::$failure['left'] > 0 ) {
+			--self::$failure['left'];
+			return self::failure( self::$failure['mode'] );
+		}
+
 		$dimension = $body['dimensions'][0] ?? '';
 		if ( 'date' === $dimension ) {
 			return self::response( 200, self::dates() );
 		}
 		return self::pages_answer( $body );
+	}
+
+	/**
+	 * A failed answer for a mode of fail().
+	 *
+	 * @param string $mode The failure.
+	 * @return array|\WP_Error
+	 */
+	private static function failure( string $mode ) {
+		if ( 'timeout' === $mode ) {
+			return new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+		}
+		$messages = array(
+			'400'       => 'Decay lab: bad request',
+			'401'       => 'Request had invalid authentication credentials',
+			'403'       => 'User does not have sufficient permission for site',
+			'403-quota' => 'Search Analytics load quota exceeded',
+			'429'       => 'Too many requests',
+			'500'       => 'Internal error',
+		);
+		$code     = (int) $mode;
+		return self::response(
+			$code,
+			array(
+				'error' => array(
+					'code'    => $code,
+					'message' => $messages[ $mode ] ?? 'Decay lab: failure',
+				),
+			)
+		);
 	}
 
 	/**

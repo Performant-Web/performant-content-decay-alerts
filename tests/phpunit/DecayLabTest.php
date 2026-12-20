@@ -182,4 +182,12 @@ class DecayLabTest extends WP_UnitTestCase {
 		$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), self::URL ) );
 		$this->assertSame( array(), DecayLab::requests() );
 	}
+
+	public function test_fail_fails_a_number_of_answers_then_serves_normally() {
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '500', 1 );
+		$this->assertSame( 500, wp_remote_retrieve_response_code( $this->query( array( 'dimensions' => array( 'date' ) ) ) ) );
+		$this->assertSame( 200, wp_remote_retrieve_response_code( $this->query( array( 'dimensions' => array( 'date' ) ) ) ) );
+		$this->assertCount( 2, DecayLab::requests() );
+	}
 }
