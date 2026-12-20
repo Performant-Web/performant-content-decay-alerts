@@ -33,6 +33,8 @@ final class Finalizer {
 		$rule    = self::rule( $ctx );
 		$live    = Pages::live_by_hashes( array_column( $rows, 'url_hash' ) );
 		$judged  = array();
+		$limit   = self::seconds( $ctx );
+		$stopped = false;
 
 		foreach ( $rows as $row ) {
 			if ( null !== $row['year_clicks'] ) {
@@ -43,14 +45,25 @@ final class Finalizer {
 			$judged[] = self::judge( $row, $live[ $row['url_hash'] ] ?? null, $rule, (string) ( $ctx['day'] ?? '' ) );
 
 			$ctx['after_id'] = (int) $row['id'];
-			if ( microtime( true ) - $started >= self::SECONDS ) {
+			if ( microtime( true ) - $started >= $limit ) {
+				$stopped = true;
 				break;
 			}
 		}
 
 		Pages::save_judged( $judged );
-		$ctx['done'] = count( $rows ) < self::BATCH;
+		$ctx['done'] = ! $stopped && count( $rows ) < self::BATCH;
 		return $ctx;
+	}
+
+	/**
+	 * The time cap for one batch; tests set `seconds` in the context to force an early stop.
+	 *
+	 * @param array<string,mixed> $ctx The job's context.
+	 */
+	private static function seconds( array $ctx ): float {
+		$s = $ctx['seconds'] ?? null;
+		return ( is_int( $s ) || is_float( $s ) ) && $s >= 0 && $s <= self::SECONDS ? (float) $s : (float) self::SECONDS;
 	}
 
 	/**

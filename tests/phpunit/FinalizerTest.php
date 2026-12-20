@@ -283,4 +283,29 @@ class FinalizerTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $report['counts'] );
 		$this->assertFalse( $report['has_year'] );
 	}
+
+	public function test_time_cap_stops_without_ending() {
+		$pages = array();
+		for ( $i = 1; $i <= 300; $i++ ) {
+			$row = array( 10, 100, 4.25 );
+
+			$pages[ sprintf( '/q/%03d/', $i ) ] = array(
+				'current'  => $row,
+				'previous' => $row,
+				'year'     => $row,
+			);
+		}
+		$this->stage( array( 'pages' => $pages ) );
+		$first = Pages::staging_batch( 0, 1 )[0]['id'];
+
+		$ctx = Finalizer::judge_batch( array_merge( $this->ctx(), array( 'seconds' => 0 ) ) );
+		$this->assertFalse( $ctx['done'] );
+		$this->assertSame( (int) $first, (int) $ctx['after_id'] );
+
+		while ( ! $ctx['done'] ) {
+			$ctx = Finalizer::judge_batch( array_merge( $ctx, array( 'seconds' => 0 ) ) );
+		}
+		global $wpdb;
+		$this->assertSame( 300, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE gen = 1 AND status <> ''", Lifecycle::table() ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
 }
