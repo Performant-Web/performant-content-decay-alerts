@@ -122,7 +122,7 @@ final class DecayLab {
 	}
 
 	/**
-	 * Make the next answers fail: 400, 401, 403, 403-quota, 429, 500 or timeout.
+	 * Make the next answers fail: 400, 401, 403, 403-quota, 429, 500, not-json or timeout.
 	 *
 	 * @param string $mode  The failure.
 	 * @param int    $times How many answers fail before normal service resumes.
@@ -255,6 +255,15 @@ final class DecayLab {
 	private static function failure( string $mode ) {
 		if ( 'timeout' === $mode ) {
 			return new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+		}
+		if ( 'not-json' === $mode ) {
+			return array_merge(
+				self::response( 200, array() ),
+				array(
+					'headers' => array( 'content-type' => 'text/html; charset=UTF-8' ),
+					'body'    => '<html>Service unavailable</html>',
+				)
+			);
 		}
 		$messages = array(
 			'400'       => 'Decay lab: bad request',
