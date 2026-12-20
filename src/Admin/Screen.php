@@ -13,7 +13,7 @@ use Performant\ContentDecayAlerts\Rule;
 use Performant\ContentDecayAlerts\Status;
 
 /**
- * The one screen. Server-rendered; nothing is enqueued, and nothing runs on any other admin screen.
+ * The one screen. Server-rendered; one script on this screen only, and nothing runs on any other admin screen.
  */
 final class Screen {
 
@@ -31,6 +31,7 @@ final class Screen {
 	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'add_menu' ) );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 	}
 
 	/**
@@ -54,6 +55,18 @@ final class Screen {
 		if ( $hook ) {
 			add_action( 'load-' . $hook, array( self::class, 'load' ) );
 		}
+	}
+
+	/**
+	 * The screen's script, on our screen only (§10: no asset on other admin screens).
+	 *
+	 * @param string $hook The admin page's hook suffix.
+	 */
+	public static function enqueue( string $hook ): void {
+		if ( 'tools_page_' . self::SLUG !== $hook ) {
+			return;
+		}
+		wp_enqueue_script( 'perfdecay-screen', plugins_url( 'assets/screen.js', PERFDECAY_FILE ), array( 'wp-api-fetch' ), PERFDECAY_VERSION, true );
 	}
 
 	/**
@@ -119,6 +132,9 @@ final class Screen {
 			);
 		}
 		echo '</nav>';
+		if ( 'connection' === $tab ) {
+			ConnectionTab::render();
+		}
 		$report = Pages::report();
 		if ( 'connection' !== $tab && $report ) {
 			self::report_line( $report );
