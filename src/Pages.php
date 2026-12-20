@@ -309,6 +309,36 @@ final class Pages {
 	}
 
 	/**
+	 * Flagged live rows not yet in an email, in the order of the Losing clicks tab.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function to_notify(): array {
+		global $wpdb;
+		$marks = implode( ', ', array_fill( 0, count( Rule::FLAGGED ), '%s' ) );
+		$where = $wpdb->prepare( "gen = 0 AND notified = 0 AND status IN ($marks)", Rule::FLAGGED ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		return self::rows(
+			$wpdb->prepare( 'SELECT * FROM %i WHERE ', Lifecycle::table() ) . $where
+			. ' ORDER BY lost DESC, cur_impr IS NULL ASC, cur_impr DESC, id ASC'
+		);
+	}
+
+	/**
+	 * Mark rows as emailed, one statement.
+	 *
+	 * @param array<int,int|string> $ids Row ids.
+	 */
+	public static function mark_notified( array $ids ): void {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+		if ( array() === $ids ) {
+			return;
+		}
+		$marks = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		self::run( $wpdb->prepare( "UPDATE %i SET notified = 1 WHERE id IN ($marks)", array_merge( array( Lifecycle::table() ), $ids ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
 	 * Live rows per status, every status present.
 	 *
 	 * @return array<string,int>

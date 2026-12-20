@@ -10,6 +10,7 @@ namespace Performant\ContentDecayAlerts\Jobs;
 use DateTimeImmutable;
 use DateTimeZone;
 use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Email;
 use Performant\ContentDecayAlerts\Finalizer;
 use Performant\ContentDecayAlerts\Google\Client;
 use Performant\ContentDecayAlerts\Google\Credentials;
@@ -106,6 +107,7 @@ final class CheckJob {
 			self::swap( $cursor );
 			CheckRecord::finished( $cursor );
 			Schedule::after_check( $cursor['trigger'], 'finished' );
+			self::email( $cursor['trigger'], 'finished' );
 			return array(
 				'cursor'   => $cursor,
 				'progress' => self::progress( $cursor ),
@@ -116,6 +118,7 @@ final class CheckJob {
 		if ( isset( $cursor['stop'] ) ) {
 			CheckRecord::stopped( $cursor, $cursor['stop'], (string) ( $cursor['stop_message'] ?? '' ) );
 			Schedule::after_check( $cursor['trigger'], $cursor['stop'] );
+			self::email( $cursor['trigger'], $cursor['stop'] );
 			return array(
 				'cursor'   => $cursor,
 				'progress' => self::progress( $cursor ),
@@ -127,6 +130,23 @@ final class CheckJob {
 			'cursor'   => $cursor,
 			'progress' => self::progress( $cursor ),
 		);
+	}
+
+	/**
+	 * The one email a weekly check or its retry may send (SPEC §8 F5); no other trigger sends.
+	 *
+	 * @param string $trigger The check's trigger.
+	 * @param string $result  finished or the stop reason.
+	 */
+	private static function email( string $trigger, string $result ): void {
+		if ( ! in_array( $trigger, array( 'weekly', 'retry' ), true ) || ! get_option( 'perfdecay_email' ) ) {
+			return;
+		}
+		if ( 'finished' === $result ) {
+			Email::after_weekly_check();
+		} elseif ( 'access' === $result ) {
+			Email::cant_read();
+		}
 	}
 
 	/**
