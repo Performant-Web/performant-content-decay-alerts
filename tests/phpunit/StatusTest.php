@@ -5,6 +5,7 @@
  * @package Performant\ContentDecayAlerts
  */
 
+use Performant\ContentDecayAlerts\Core\Events;
 use Performant\ContentDecayAlerts\Lifecycle;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Status;
@@ -40,7 +41,7 @@ class StatusTest extends WP_UnitTestCase {
 	}
 
 	private function reset_options(): void {
-		foreach ( array( Pages::REPORT_OPTION, Status::STATE_OPTION, 'perfdecay_weekly', 'perfdecay_email', 'perfdecay_google_key', 'perfdecay_google_property' ) as $o ) {
+		foreach ( array( Pages::REPORT_OPTION, Status::STATE_OPTION, 'perfdecay_weekly', 'perfdecay_email', 'perfdecay_google_key', 'perfdecay_google_property', Events::OPTION ) as $o ) {
 			delete_option( $o );
 		}
 	}
@@ -236,5 +237,105 @@ class StatusTest extends WP_UnitTestCase {
 			$wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Status::STATE_OPTION ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			array( 'off', 'no', 'auto-off' )
 		);
+	}
+
+	private function ignore( string $path ): void {
+		global $wpdb;
+		$id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE url = %s', Lifecycle::table(), home_url( $path ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		Pages::set_ignored( array( $id ), true, '2026-12-20' );
+	}
+
+	public function test_diagnostics_text_has_the_facts_and_nothing_secret(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$this->key();
+		update_option( 'perfdecay_weekly', 1 );
+		$text = Status::diagnostics_text();
+		$date = wp_date( get_option( 'date_format' ), strtotime( '2026-12-19 12:00' ) );
+		foreach ( array( 'Report source: google', "Report date: $date", 'declining 2,', 'Periods cut: none', 'Google: connected', 'Weekly check: on', 'Email: off', 'Log:' ) as $want ) {
+			$this->assertStringContainsString( $want, $text );
+		}
+		$data = require dirname( __DIR__ ) . '/fixtures/decay-lab/sets/basic.php';
+		$this->assertNotEmpty( $data['pages'] );
+		foreach ( array_merge( array( 'SECRET-PEM', 'bot@proj.iam.gserviceaccount.com', 'sc-domain:example.com', 'example.com' ), array_map( 'home_url', array_keys( $data['pages'] ) ) ) as $secret ) {
+			$this->assertStringNotContainsString( $secret, $text );
+		}
+		$this->ignore( '/gone/' );
+		$text = Status::diagnostics_text();
+		$this->assertStringContainsString( 'declining 1,', $text );
+		$this->assertStringContainsString( 'ignored 1', $text );
+	}
+
+	public function test_log_lists_twenty_newest_first_without_urls(): void {
+		for ( $i = 0; $i < 25; $i++ ) {
+			Events::record( 'check', 'code-' . $i, 'ok', array( 'url' => 'https://example.org/page-' . $i ) );
+			$log                  = get_option( Events::OPTION );
+			$last                 = array_key_last( $log );
+			$log[ $last ]['time'] = time() - 100 + $i;
+			update_option( Events::OPTION, $log, false );
+		}
+		$parts = explode( "Log:\n", Status::diagnostics_text() );
+		$lines = explode( "\n", trim( $parts[1] ) );
+		$this->assertCount( 20, $lines );
+		$this->assertStringContainsString( 'code-24', $lines[0] );
+		$this->assertStringContainsString( 'code-5 ', $lines[19] );
+		$times = array();
+		foreach ( $lines as $line ) {
+			$fields = explode( ' ', $line );
+			$this->assertCount( 4, $fields );
+			$times[] = strtotime( $fields[0] );
+			$this->assertStringNotContainsString( 'http', $line );
+		}
+		$sorted = $times;
+		rsort( $sorted );
+		$this->assertSame( $sorted, $times );
+	}
+
+	public function test_site_health_section_within_budget_and_offline(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$this->key();
+		Events::record( 'check', 'finished', 'ok' );
+		set_current_screen( 'site-health' );
+		if ( ! has_filter( 'debug_information', array( Status::class, 'site_health' ) ) ) {
+			add_filter( 'debug_information', array( Status::class, 'site_health' ) ); // Plugin::boot() ran before this admin screen was set.
+		}
+		$http = static function () {
+			throw new \RuntimeException( 'No HTTP request may be made.' );
+		};
+		add_filter( 'pre_http_request', $http );
+		global $wpdb;
+		wp_cache_flush();
+		wp_load_alloptions(); // The autoloaded options are not ours to count.
+		$before = $wpdb->num_queries;
+		$info   = apply_filters( 'debug_information', array() );
+		$this->assertLessThanOrEqual( 3, $wpdb->num_queries - $before );
+		remove_filter( 'pre_http_request', $http );
+
+		$section = $info['performant-content-decay-alerts'];
+		$this->assertSame( 'Performant Content Decay Alerts', $section['label'] );
+		foreach ( array( 'plugin_version', 'wp_version', 'php_version', 'db_server', 'web_server', 'site', 'multisite', 'openssl', 'report_source', 'report_date', 'counts', 'periods_cut', 'skipped', 'rules', 'google', 'weekly', 'email', 'keep_data', 'next_run', 'cron_disabled', 'job', 'last_check', 'last_import', 'cant_read_sent', 'email_failed', 'problem', 'log' ) as $field ) {
+			$this->assertArrayHasKey( $field, $section['fields'] );
+		}
+		$this->assertArrayNotHasKey( 'plugins', $section['fields'] );
+		$this->assertArrayNotHasKey( 'theme', $section['fields'] );
+		$this->assertSame( 'green none', $section['fields']['problem']['value'] );
+		$this->assertStringNotContainsString( 'SECRET-PEM', wp_json_encode( $section ) );
+		$this->assertStringNotContainsString( 'bot@proj', wp_json_encode( $section ) );
+	}
+
+	public function test_no_report_and_no_key(): void {
+		$text = Status::diagnostics_text();
+		$this->assertStringContainsString( 'Pages: no report', $text );
+		$this->assertStringContainsString( 'Google: no key', $text );
+		$this->assertStringContainsString( 'Report source: none', $text );
+		$this->assertStringContainsString( "Log:\nnone", $text );
+		$this->assertStringContainsString( 'Problem: grey none', $text );
+	}
+
+	public function test_missing_table_reads_table_error(): void {
+		$this->drop();
+		$this->report();
+		$text = Status::diagnostics_text();
+		$this->assertStringContainsString( 'Problem: red table-error', $text );
+		$this->assertStringContainsString( 'Pages: no report', $text );
 	}
 }
