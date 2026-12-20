@@ -1,0 +1,210 @@
+<?php
+/**
+ * The `wp performant-decay` commands (SPEC §8 F7).
+ *
+ * @package Performant\ContentDecayAlerts
+ */
+
+namespace Performant\ContentDecayAlerts;
+
+use Performant\ContentDecayAlerts\Core\Jobs;
+
+/**
+ * Check and list. A person at the shell counts as the owner; no command sends email, prints the key or the account's address.
+ */
+final class Cli {
+
+	private const FORMATS = array( 'table', 'json', 'csv' );
+
+	private const FIELDS = array( 'url', 'status', 'hint', 'clicks', 'clicks_previous', 'clicks_year_ago', 'clicks_lost', 'impressions', 'position', 'flagged_since' );
+
+	private const PAGE = 500;
+
+	/**
+	 * Run a check to the end in this process.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-decay check
+	 *
+	 * @param array<int,string>   $args       Positional arguments (none).
+	 * @param array<string,mixed> $assoc_args Flags (none).
+	 */
+	public function check( $args = array(), $assoc_args = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$this->ensure_table();
+		if ( 'connected' !== Status::connection() ) {
+			\WP_CLI::error( __( 'Google is not connected. Save a key on Tools → Content Decay → Connection.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		$bar  = \WP_CLI\Utils\make_progress_bar( __( 'Checking', 'performant-content-decay-alerts' ), 5 );
+		$seen = 0;
+		$tick = static function ( array $progress ) use ( $bar, &$seen ): void {
+			$phase = self::phase( $progress );
+			while ( $seen < $phase ) {
+				$bar->tick();
+				++$seen;
+			}
+		};
+		$out  = Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ), $tick );
+		if ( is_wp_error( $out ) ) {
+			\WP_CLI::error( 'perfdecay_busy' === $out->get_error_code() ? __( 'Another check or import is running.', 'performant-content-decay-alerts' ) : $out->get_error_message() );
+			return;
+		}
+		$bar->finish();
+		$this->report_result( $out['result'] );
+	}
+
+	/**
+	 * List the pages of the last report.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--status=<status>]
+	 * : flagged (default), ignored, low, declining, dip, recent, slow or steady.
+	 *
+	 * [--format=<format>]
+	 * : table (default), json or csv.
+	 *
+	 * @param array<int,string>   $args       Positional arguments (none).
+	 * @param array<string,mixed> $assoc_args Flags.
+	 */
+	public function list_( $args = array(), $assoc_args = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$this->ensure_table();
+		$status = (string) ( $assoc_args['status'] ?? 'flagged' );
+		$format = (string) ( $assoc_args['format'] ?? 'table' );
+		if ( 'flagged' !== $status && ! in_array( $status, Pages::STATUSES, true ) ) {
+			/* translators: 1: what was typed, 2: the allowed statuses. */
+			$this->usage_error( sprintf( __( 'Unknown status: %1$s. Use flagged or one of %2$s.', 'performant-content-decay-alerts' ), $status, implode( ', ', Pages::STATUSES ) ) );
+			return;
+		}
+		if ( ! in_array( $format, self::FORMATS, true ) ) {
+			/* translators: 1: what was typed, 2: the allowed formats. */
+			$this->usage_error( sprintf( __( 'Unknown format: %1$s. Use one of %2$s.', 'performant-content-decay-alerts' ), $format, implode( ', ', self::FORMATS ) ) );
+			return;
+		}
+		\WP_CLI\Utils\format_items( $format, $this->items( $status ), self::FIELDS );
+	}
+
+	/**
+	 * Register the command.
+	 */
+	public static function register(): void {
+		\WP_CLI::add_command(
+			'performant-decay',
+			self::class,
+			array( 'shortdesc' => 'Check for pages losing clicks, and list them.' )
+		);
+	}
+
+	/**
+	 * The phase a progress report is in, 1 to 5: dates, current, previous, year-ago, judging.
+	 *
+	 * @param array<string,mixed> $progress The job's progress.
+	 */
+	private static function phase( array $progress ): int {
+		$step = (string) ( $progress['step'] ?? 'dates' );
+		if ( 'dates' === $step ) {
+			return 1;
+		}
+		if ( 'read' === $step ) {
+			$order = array(
+				'current'  => 2,
+				'previous' => 3,
+				'year'     => 4,
+			);
+			return $order[ (string) ( $progress['period'] ?? 'current' ) ] ?? 2;
+		}
+		return 5;
+	}
+
+	/**
+	 * Say how the check ended, and exit 1 unless it finished.
+	 *
+	 * @param string $result finished, cancelled, crashed or a stop reason.
+	 */
+	private function report_result( string $result ): void {
+		if ( 'finished' === $result ) {
+			\WP_CLI::success( Status::header()['text'] );
+			return;
+		}
+		if ( 'cancelled' === $result ) {
+			\WP_CLI::error( __( 'The check was cancelled.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		if ( 'crashed' === $result ) {
+			\WP_CLI::error( __( 'The check stopped on an error; see Tools → Content Decay.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		\WP_CLI::error( Status::header()['text'] );
+	}
+
+	/**
+	 * Create the table if it's missing (an older multisite site gets it here), or stop.
+	 */
+	private function ensure_table(): void {
+		$error = Lifecycle::ensure();
+		if ( '' !== $error ) {
+			/* translators: %s: the database error. */
+			\WP_CLI::error( sprintf( __( "The plugin's table could not be created: %s", 'performant-content-decay-alerts' ), $error ) );
+		}
+	}
+
+	/**
+	 * A wrong argument: print the message, exit 2.
+	 *
+	 * @param string $message What to say.
+	 */
+	private function usage_error( string $message ): void {
+		\WP_CLI::error( $message, false );
+		\WP_CLI::halt( 2 );
+	}
+
+	/**
+	 * The rows of a status, in report order, read a page at a time.
+	 *
+	 * @param string $status flagged or a stored status.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function items( string $status ): array {
+		$has_year = ! empty( Pages::report()['has_year'] );
+		$items    = array();
+		$paged    = 1;
+		do {
+			$page = Pages::all(
+				array(
+					'status'   => $status,
+					'per_page' => self::PAGE,
+					'paged'    => $paged,
+				)
+			)['rows'];
+			foreach ( $page as $row ) {
+				$items[] = self::item( $row, $has_year );
+			}
+			$short = count( $page ) < self::PAGE;
+			++$paged;
+		} while ( ! $short );
+		return $items;
+	}
+
+	/**
+	 * One table row as the ten columns.
+	 *
+	 * @param array<string,mixed> $row      The stored row.
+	 * @param bool                $has_year Whether the report has the year-ago period.
+	 * @return array<string,mixed>
+	 */
+	private static function item( array $row, bool $has_year ): array {
+		return array(
+			'url'             => (string) $row['url'],
+			'status'          => (string) $row['status'],
+			'hint'            => (string) ( $row['hint'] ?? '' ),
+			'clicks'          => $row['cur_clicks'],
+			'clicks_previous' => $row['prev_clicks'],
+			'clicks_year_ago' => $has_year ? $row['year_clicks'] : '',
+			'clicks_lost'     => $row['lost'],
+			'impressions'     => $row['cur_impr'],
+			'position'        => $row['cur_pos'],
+			'flagged_since'   => (string) ( $row['flagged_since'] ?? '' ),
+		);
+	}
+}

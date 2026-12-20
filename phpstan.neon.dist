@@ -8,5 +8,7 @@ parameters:
 		- performant-content-decay-alerts.php
 		- uninstall.php
 		- src
+	scanFiles:
+		- tests/phpstan-wp-cli-stubs.php
 	bootstrapFiles:
 		- tests/phpstan-bootstrap.php
