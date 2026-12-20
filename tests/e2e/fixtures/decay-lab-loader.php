@@ -22,5 +22,7 @@ add_action(
 				file_put_contents( WP_CONTENT_DIR . '/perfdecay-lab.jsonl', wp_json_encode( $request ) . "\n", FILE_APPEND | LOCK_EX ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 			}
 		);
+		DecayLab::token( (string) get_option( 'perfdecay_lab_token', 'issued' ) );
+		DecayLab::sites( (string) get_option( 'perfdecay_lab_sites', 'domain' ) );
 	}
 );
