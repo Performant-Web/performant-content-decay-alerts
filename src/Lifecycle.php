@@ -100,6 +100,16 @@ final class Lifecycle {
 	public static function activate( $network_wide = false ): void {
 		if ( ! $network_wide ) {
 			self::install();
+			self::reschedule_weekly();
+		}
+	}
+
+	/**
+	 * Put the weekly event back when the switch is on and the site is connected.
+	 */
+	private static function reschedule_weekly(): void {
+		if ( get_option( 'perfdecay_weekly' ) && 'connected' === Status::connection() ) {
+			Schedule::schedule_recurring();
 		}
 	}
 
@@ -149,7 +159,7 @@ final class Lifecycle {
 			delete_option( $option );
 		}
 		delete_transient( 'perfdecay_google_token' );
-		wp_clear_scheduled_hook( self::CRON_HOOK );
+		wp_unschedule_hook( self::CRON_HOOK );
 		wp_unschedule_hook( Jobs::HOOK );
 		self::remove_folder();
 
@@ -192,7 +202,7 @@ final class Lifecycle {
 	 */
 	public static function deactivate_site(): void {
 		global $wpdb;
-		wp_clear_scheduled_hook( self::CRON_HOOK );
+		wp_unschedule_hook( self::CRON_HOOK );
 		Jobs::stop_all();
 		if ( self::table_exists() ) {
 			$suppressed = $wpdb->suppress_errors( true );

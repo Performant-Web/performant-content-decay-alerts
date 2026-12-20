@@ -183,4 +183,23 @@ class LifecycleTest extends WP_UnitTestCase {
 
 		$this->assertSame( array( 'x' ), get_option( Events::OPTION ) );
 	}
+
+	public function test_deactivation_removes_the_weekly_event_and_a_pending_retry() {
+		wp_schedule_single_event( time() + 3600, Lifecycle::CRON_HOOK, array( 'retry' ) );
+		wp_schedule_event( time() + 3600, 'weekly', Lifecycle::CRON_HOOK );
+		Lifecycle::deactivate();
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK, array( 'retry' ) ) );
+	}
+
+	public function test_reactivation_schedules_the_weekly_event_only_when_on_and_connected() {
+		wp_unschedule_hook( Lifecycle::CRON_HOOK );
+		update_option( 'perfdecay_google_key', array( 'client_email' => 'a@b.c', 'private_key' => 'k' ), false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		update_option( 'perfdecay_google_property', 'sc-domain:example.com', false );
+		Lifecycle::activate();
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		update_option( 'perfdecay_weekly', 1, false );
+		Lifecycle::activate();
+		$this->assertNotFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+	}
 }
