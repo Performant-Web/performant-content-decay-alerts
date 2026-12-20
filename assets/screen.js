@@ -1,8 +1,8 @@
-/* Connection tab actions (SPEC §8 F2). Plain JavaScript; wp-api-fetch sends the REST nonce. */
+/* The screen's actions: Connection tab (SPEC §8 F2), Check now, progress, Cancel and Ignore (F4, F7). Plain JavaScript; wp-api-fetch sends the REST nonce. */
 ( function () {
 	'use strict';
 	var root = document.getElementById( 'perfdecay-connection' );
-	if ( ! root || ! window.wp || ! window.wp.apiFetch ) {
+	if ( ! window.wp || ! window.wp.apiFetch ) {
 		return;
 	}
 	var base = '/performant-decay/v1';
@@ -10,8 +10,11 @@
 		return document.getElementById( id );
 	};
 
-	function show( text ) {
-		var box = $( 'perfdecay-notice' );
+	function notice( id, text ) {
+		var box = $( id );
+		if ( ! box ) {
+			return;
+		}
 		box.innerHTML = '';
 		if ( text ) {
 			var p = document.createElement( 'p' );
@@ -23,11 +26,150 @@
 		}
 	}
 
-	function call( options, done ) {
-		show( '' );
+	function reload() {
+		window.location.reload();
+	}
+
+	function request( options, noticeId, done ) {
+		notice( noticeId, '' );
 		window.wp.apiFetch( options ).then( done ).catch( function ( error ) {
-			show( ( error && error.message ) || 'Something went wrong.' );
+			notice( noticeId, ( error && error.message ) || 'Something went wrong.' );
 		} );
+	}
+
+	function jobBox() {
+		var line = $( 'perfdecay-progress' );
+		var check = $( 'perfdecay-check' );
+		var cancel = $( 'perfdecay-cancel' );
+		var id = 'perfdecay-job-notice';
+		var timer = null;
+
+		function words( job ) {
+			var i18n = window.wp.i18n;
+			var progress = job.progress || {};
+			var n = function ( value ) {
+				return new Intl.NumberFormat().format( value || 0 );
+			};
+			if ( job.cancelling ) {
+				return i18n.__( 'Cancelling\u2026', 'performant-content-decay-alerts' );
+			}
+			if ( 'import' === job.name ) {
+				return i18n.sprintf( i18n.__( 'Reading the uploaded file: %s lines\u2026', 'performant-content-decay-alerts' ), n( progress.lines ) );
+			}
+			if ( 'read' === progress.step ) {
+				var names = {
+					current: i18n.__( 'current', 'performant-content-decay-alerts' ),
+					previous: i18n.__( 'previous', 'performant-content-decay-alerts' ),
+					year: i18n.__( 'year-ago', 'performant-content-decay-alerts' ),
+				};
+				return i18n.sprintf( i18n.__( 'Reading the %1$s period: %2$s pages so far\u2026', 'performant-content-decay-alerts' ), names[ progress.period ] || names.current, n( progress.rows_read ) );
+			}
+			if ( 'judge' === progress.step ) {
+				return i18n.sprintf( i18n.__( 'Judging %s pages\u2026', 'performant-content-decay-alerts' ), n( progress.rows_judged ) );
+			}
+			if ( 'swap' === progress.step ) {
+				return i18n.__( 'Saving the report\u2026', 'performant-content-decay-alerts' );
+			}
+			return i18n.__( 'Asking Google for the latest day with final data\u2026', 'performant-content-decay-alerts' );
+		}
+
+		function poll() {
+			window.wp.apiFetch( { path: base + '/status' } ).then( function ( answer ) {
+				if ( ! answer.job ) {
+					reload();
+					return;
+				}
+				if ( line ) {
+					line.textContent = words( answer.job );
+				}
+			} ).catch( function () {} );
+		}
+
+		function watch() {
+			if ( ! timer ) {
+				timer = window.setInterval( poll, 3000 );
+			}
+		}
+
+		if ( line ) {
+			watch();
+		}
+		if ( check ) {
+			check.addEventListener( 'click', function () {
+				request( { path: base + '/check', method: 'POST' }, id, function () {
+					var p = check.parentNode;
+					p.innerHTML = '';
+					line = document.createElement( 'span' );
+					line.id = 'perfdecay-progress';
+					line.setAttribute( 'aria-live', 'polite' );
+					line.textContent = window.wp.i18n.__( 'Asking Google for the latest day with final data\u2026', 'performant-content-decay-alerts' );
+					cancel = document.createElement( 'button' );
+					cancel.type = 'button';
+					cancel.className = 'button';
+					cancel.id = 'perfdecay-cancel';
+					cancel.textContent = window.wp.i18n.__( 'Cancel', 'performant-content-decay-alerts' );
+					p.appendChild( line );
+					p.appendChild( document.createTextNode( ' ' ) );
+					p.appendChild( cancel );
+					watch();
+				} );
+			} );
+		}
+		document.addEventListener( 'click', function ( event ) {
+			if ( event.target && 'perfdecay-cancel' === event.target.id ) {
+				request( { path: base + '/check/cancel', method: 'POST' }, id, function () {
+					event.target.disabled = true;
+					line.textContent = window.wp.i18n.__( 'Cancelling\u2026', 'performant-content-decay-alerts' );
+				} );
+			}
+		} );
+	}
+
+	function ignoring() {
+		var id = 'perfdecay-job-notice';
+		function send( ids, ignored ) {
+			request( { path: base + '/pages/ignore', method: 'POST', data: { ids: ids, ignored: ignored } }, id, reload );
+		}
+		document.addEventListener( 'click', function ( event ) {
+			var button = event.target.closest ? event.target.closest( '.perfdecay-ignore' ) : null;
+			if ( button && ! button.disabled ) {
+				send( [ parseInt( button.dataset.id, 10 ) ], '1' === button.dataset.ignored );
+			}
+		} );
+		var form = document.querySelector( 'form input[name="tab"]' );
+		form = form ? form.form : null;
+		if ( ! form ) {
+			return;
+		}
+		form.addEventListener( 'submit', function ( event ) {
+			var data = new window.FormData( form );
+			var action = data.get( 'action' ) !== '-1' ? data.get( 'action' ) : data.get( 'action2' );
+			if ( 'ignore' !== action && 'unignore' !== action ) {
+				return;
+			}
+			event.preventDefault();
+			var ids = data.getAll( 'ids[]' ).map( function ( value ) {
+				return parseInt( value, 10 );
+			} );
+			if ( ids.length ) {
+				send( ids, 'ignore' === action );
+			}
+		} );
+	}
+
+	jobBox();
+	ignoring();
+
+	if ( ! root ) {
+		return;
+	}
+
+	function show( text ) {
+		notice( 'perfdecay-notice', text );
+	}
+
+	function call( options, done ) {
+		request( options, 'perfdecay-notice', done );
 	}
 
 	function picker( answer ) {
@@ -61,10 +203,6 @@
 			call( { path: base + '/google/property', method: 'POST', data: { siteUrl: chosen.value } }, reload );
 		} );
 		mount.appendChild( use );
-	}
-
-	function reload() {
-		window.location.reload();
 	}
 
 	var carried = window.sessionStorage.getItem( 'perfdecayAnswer' );

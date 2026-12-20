@@ -6,7 +6,10 @@
  */
 
 use Performant\ContentDecayAlerts\Admin\Screen;
+use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Lifecycle;
+use Performant\ContentDecayAlerts\Tests\TestKey;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Status;
 
@@ -30,9 +33,11 @@ class ScreenTest extends WP_UnitTestCase {
 		delete_option( Pages::REPORT_OPTION );
 		delete_option( Status::STATE_OPTION );
 		delete_option( 'perfdecay_google_key' );
+		delete_option( Credentials::PROPERTY_OPTION );
 	}
 
 	public function tear_down() {
+		Jobs::stop_all();
 		delete_option( Pages::REPORT_OPTION );
 		$this->drop();
 		parent::tear_down();
@@ -136,5 +141,85 @@ class ScreenTest extends WP_UnitTestCase {
 		Screen::add_menu();
 		$this->assertFalse( user_can( get_current_user_id(), Screen::capability() ) );
 		$this->assertEmpty( $submenu['tools.php'] ?? array() );
+	}
+
+	private function connect(): void {
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+	}
+
+	public function test_connected_with_no_job_offers_check_now() {
+		perfdecay_test_seed_report( 'basic' );
+		$this->connect();
+		foreach ( array( 'losing', 'all', 'connection' ) as $tab ) {
+			$html = $this->render( array( 'tab' => $tab ) );
+			$this->assertStringContainsString( 'Check now', $html, $tab );
+			$this->assertStringNotContainsString( 'perfdecay-cancel', $html, $tab );
+		}
+	}
+
+	public function test_without_a_connection_there_is_no_check_now() {
+		perfdecay_test_seed_report( 'basic' );
+		$this->assertStringNotContainsString( 'Check now', $this->render() );
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		$this->assertStringNotContainsString( 'Check now', $this->render() );
+	}
+
+	public function test_a_running_job_shows_its_progress_and_cancel_on_every_tab() {
+		perfdecay_test_seed_report( 'basic' );
+		$this->connect();
+		Jobs::register(
+			'count',
+			array(
+				'batch'   => static fn() => array( 'done' => true ),
+				'cleanup' => static function () {},
+			)
+		);
+		Jobs::start( 'count' );
+		foreach ( array( 'losing', 'all', 'connection' ) as $tab ) {
+			$html = $this->render( array( 'tab' => $tab ) );
+			$this->assertStringNotContainsString( 'Check now', $html, $tab );
+			$this->assertStringContainsString( 'Asking Google for the latest day with final data', $html, $tab );
+			$this->assertStringContainsString( 'perfdecay-cancel', $html, $tab );
+		}
+	}
+
+	public function test_progress_lines_name_each_step() {
+		$line = static fn( array $progress, string $name = 'check', bool $cancelling = false ) => Screen::progress_line( array( 'name' => $name, 'progress' => $progress, 'cancelling' => $cancelling ) );
+		$this->assertStringContainsString( 'Reading the previous period: 1,200 pages so far', $line( array( 'step' => 'read', 'period' => 'previous', 'rows_read' => 1200 ) ) );
+		$this->assertStringContainsString( 'Judging 40 pages', $line( array( 'step' => 'judge', 'rows_judged' => 40 ) ) );
+		$this->assertStringContainsString( 'Saving the report', $line( array( 'step' => 'swap' ) ) );
+		$this->assertStringContainsString( 'Reading the uploaded file: 7 lines', $line( array( 'lines' => 7 ), 'import' ) );
+		$this->assertStringContainsString( 'Cancelling', $line( array( 'step' => 'read' ), 'check', true ) );
+	}
+
+	public function test_rows_have_the_ignore_action_and_both_tabs_the_bulk_actions() {
+		perfdecay_test_seed_report( 'basic' );
+		foreach ( array( 'losing', 'all' ) as $tab ) {
+			$html = $this->render( array( 'tab' => $tab ) );
+			$this->assertStringContainsString( 'value="ignore"', $html, $tab );
+			$this->assertStringContainsString( 'value="unignore"', $html, $tab );
+			$this->assertGreaterThanOrEqual( 4, substr_count( $html, 'perfdecay-ignore" data-id="' ), $tab );
+			$this->assertStringContainsString( 'data-ignored="1"', $html, $tab );
+		}
+		$all = $this->render( array( 'tab' => 'all', 'status' => 'ignored' ) );
+		$this->assertStringNotContainsString( 'perfdecay-ignore" data-id', $all );
+	}
+
+	public function test_the_ignore_actions_are_disabled_while_a_job_runs() {
+		perfdecay_test_seed_report( 'basic' );
+		Jobs::register( 'count', array( 'batch' => static fn() => array( 'done' => true ), 'cleanup' => static function () {} ) );
+		Jobs::start( 'count' );
+		$html = $this->render();
+		$this->assertStringContainsString( 'disabled title="A check is running"', $html );
+	}
+
+	public function test_an_ignored_row_offers_stop_ignoring() {
+		perfdecay_test_seed_report( 'basic' );
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET status = 'ignored', ignored = 1 WHERE gen = 0 AND url LIKE %s", Lifecycle::table(), '%/gone/' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$html = $this->render( array( 'tab' => 'all', 'status' => 'ignored' ) );
+		$this->assertStringContainsString( 'data-ignored="0"', $html );
+		$this->assertStringContainsString( '>Stop ignoring</button>', $html );
 	}
 }
