@@ -116,6 +116,7 @@ final class CheckRecord {
 					'time'   => $time,
 				),
 				'failure'                => null,
+				'cant_read_sent'         => false,
 				'last_import_result'     => null,
 				'last_finished_check_at' => $time,
 			)
