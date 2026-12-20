@@ -7,6 +7,7 @@
 
 namespace Performant\ContentDecayAlerts\Tests;
 
+use Performant\ContentDecayAlerts\Core\Events;
 use Performant\ContentDecayAlerts\Lifecycle;
 use WP_UnitTestCase;
 
@@ -162,5 +163,24 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( 'x', get_option( 'perfdecay_report' ) );
 		$this->assertSame( 1, (int) get_option( Lifecycle::VERSION_OPTION ) );
 		$this->assertFalse( get_option( 'perfdecay_google_key' ) );
+	}
+
+	public function test_uninstall_deletes_the_event_log() {
+		Lifecycle::install();
+		update_option( Events::OPTION, array( 'x' ), false );
+
+		Lifecycle::uninstall();
+
+		$this->assertFalse( get_option( Events::OPTION ) );
+	}
+
+	public function test_uninstall_with_keep_data_keeps_the_event_log() {
+		Lifecycle::install();
+		update_option( Events::OPTION, array( 'x' ), false );
+		update_option( 'perfdecay_keep_data', 1, false );
+
+		Lifecycle::uninstall();
+
+		$this->assertSame( array( 'x' ), get_option( Events::OPTION ) );
 	}
 }

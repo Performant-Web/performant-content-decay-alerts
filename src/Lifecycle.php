@@ -7,6 +7,8 @@
 
 namespace Performant\ContentDecayAlerts;
 
+use Performant\ContentDecayAlerts\Core\Events;
+
 /**
  * Owns the pages table's life on each site. It never throws and never prints.
  */
@@ -33,7 +35,7 @@ final class Lifecycle {
 	/**
 	 * Options that stay when the owner chose to keep the data.
 	 */
-	private const KEPT_OPTIONS = array( self::VERSION_OPTION, 'perfdecay_report' );
+	private const KEPT_OPTIONS = array( self::VERSION_OPTION, 'perfdecay_report', Events::OPTION );
 
 	/**
 	 * Sites handled at a time when walking a network.
