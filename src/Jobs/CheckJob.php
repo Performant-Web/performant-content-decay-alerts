@@ -21,8 +21,7 @@ use Performant\ContentDecayAlerts\Rule;
 use Performant\ContentDecayAlerts\Status;
 
 /**
- * The happy path: Google answers 200 to every call. Failures and stop reasons are the next issue;
- * until then an unexpected answer throws, and the job runner cleans up and keeps the last report.
+ * The job. A failed call stops it with a reason (see `failed`); CheckRecord writes what it leaves behind.
  */
 final class CheckJob {
 
@@ -82,11 +81,17 @@ final class CheckJob {
 	 * One batch of the job.
 	 *
 	 * @param array<string,mixed> $cursor The saved cursor.
+	 * @param array<string,mixed> $args   The job's arguments (trigger).
 	 * @return array<string,mixed> cursor, progress, done and result.
 	 */
-	public static function batch( array $cursor ): array {
-		$step = (string) ( $cursor['step'] ?? 'dates' );
+	public static function batch( array $cursor, array $args = array() ): array {
+		$step              = (string) ( $cursor['step'] ?? 'dates' );
+		$cursor['trigger'] = (string) ( $args['trigger'] ?? '' );
 		if ( 'dates' === $step ) {
+			if ( empty( $cursor['tried'] ) ) {
+				Status::update_state( array( 'last_tried_at' => time() ) );
+				$cursor['tried'] = true;
+			}
 			$cursor = self::dates( $cursor );
 		} elseif ( 'read' === $step ) {
 			$cursor = self::read( $cursor );
@@ -98,11 +103,21 @@ final class CheckJob {
 			unset( $cursor['done'] );
 		} else {
 			self::swap( $cursor );
+			CheckRecord::finished( $cursor );
 			return array(
 				'cursor'   => $cursor,
 				'progress' => self::progress( $cursor ),
 				'done'     => true,
 				'result'   => 'finished',
+			);
+		}
+		if ( isset( $cursor['stop'] ) ) {
+			CheckRecord::stopped( $cursor, $cursor['stop'], (string) ( $cursor['stop_message'] ?? '' ) );
+			return array(
+				'cursor'   => $cursor,
+				'progress' => self::progress( $cursor ),
+				'done'     => true,
+				'result'   => $cursor['stop'],
 			);
 		}
 		return array(
@@ -112,10 +127,14 @@ final class CheckJob {
 	}
 
 	/**
-	 * Clean-up when the job is cancelled, crashes or the plugin is deactivated: the half-written staging rows go.
+	 * Clean-up when the job is cancelled, crashes or the plugin is deactivated.
+	 *
+	 * @param array<string,mixed> $cursor The cursor.
+	 * @param array<string,mixed> $args   The job's arguments.
+	 * @param string              $why    cancelled, crashed or deactivated.
 	 */
-	public static function cleanup(): void {
-		Pages::delete_staging();
+	public static function cleanup( array $cursor = array(), array $args = array(), string $why = 'crashed' ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		CheckRecord::interrupted( $why );
 	}
 
 	/**
@@ -123,7 +142,6 @@ final class CheckJob {
 	 *
 	 * @param array<string,mixed> $cursor The cursor.
 	 * @return array<string,mixed>
-	 * @throws \RuntimeException When Google does not answer with a last day.
 	 */
 	private static function dates( array $cursor ): array {
 		Pages::delete_staging();
@@ -132,9 +150,15 @@ final class CheckJob {
 			wp_delete_file( (string) $file );
 		}
 
-		$answer = self::client()->dates( self::now() );
-		if ( empty( $answer['ok'] ) || empty( $answer['end'] ) ) {
-			throw new \RuntimeException( 'Google gave no last day with data.' );
+		$cursor['requests'] = (int) ( $cursor['requests'] ?? 0 );
+		$answer             = self::client()->dates( self::now() );
+		if ( empty( $answer['ok'] ) ) {
+			return CheckRecord::failed( $cursor, $answer, 'dates' );
+		}
+		if ( empty( $answer['end'] ) ) {
+			++$cursor['requests'];
+			$cursor['stop'] = 'no-data';
+			return $cursor;
 		}
 		$zero = array_fill_keys( self::PERIODS, 0 );
 		$off  = array_fill_keys( self::PERIODS, false );
@@ -153,7 +177,8 @@ final class CheckJob {
 				'skipped'    => $zero,
 				'max_rows'   => Pages::max_rows(),
 				'rules'      => Rule::from_filters()->numbers(),
-				'requests'   => 1,
+				'requests'   => $cursor['requests'] + 1,
+				'failures'   => 0,
 				'after_id'   => 0,
 				'periods'    => self::PERIODS,
 				'has_year'   => false,
@@ -166,16 +191,16 @@ final class CheckJob {
 	 *
 	 * @param array<string,mixed> $cursor The cursor.
 	 * @return array<string,mixed>
-	 * @throws \RuntimeException When Google's answer is not a success.
 	 */
 	private static function read( array $cursor ): array {
 		$period = (string) $cursor['period'];
 		$asked  = min( self::REQUEST_ROWS, (int) $cursor['max_rows'] - (int) $cursor['read'][ $period ] );
 		$answer = self::client()->pages( $cursor['ranges'][ $period ], (int) $cursor['start_row'], $asked );
 		if ( empty( $answer['ok'] ) ) {
-			throw new \RuntimeException( 'Google did not answer the page request.' );
+			return CheckRecord::failed( $cursor, $answer, 'read' );
 		}
 		++$cursor['requests'];
+		$cursor['failures'] = 0;
 
 		$rows = $answer['rows'];
 		$kept = array();

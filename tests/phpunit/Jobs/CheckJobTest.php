@@ -9,7 +9,9 @@ namespace Performant\ContentDecayAlerts\Tests\Jobs;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Performant\ContentDecayAlerts\Core\Events;
 use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Status;
 use Performant\ContentDecayAlerts\Google\Client;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Jobs\CheckJob;
@@ -33,6 +35,8 @@ class CheckJobTest extends WP_UnitTestCase {
 		delete_option( Lifecycle::VERSION_OPTION );
 		delete_option( Pages::REPORT_OPTION );
 		delete_option( Jobs::OPTION );
+		delete_option( Events::OPTION );
+		delete_option( Status::STATE_OPTION );
 		Lifecycle::install();
 		$this->set_permalink_structure( '/%postname%/' );
 		Client::$sleep = static function () {};
@@ -48,6 +52,8 @@ class CheckJobTest extends WP_UnitTestCase {
 		Client::$sleep   = 'usleep';
 		delete_option( Jobs::OPTION );
 		delete_option( Jobs::LOCK );
+		delete_option( Events::OPTION );
+		delete_option( Status::STATE_OPTION );
 		delete_option( Pages::REPORT_OPTION );
 		delete_option( Credentials::OPTION );
 		delete_option( Credentials::PROPERTY_OPTION );
@@ -269,5 +275,172 @@ class CheckJobTest extends WP_UnitTestCase {
 		$before = $wpdb->num_queries;
 		CheckJob::batch( $out['cursor'] );
 		$this->assertLessThanOrEqual( 8, $wpdb->num_queries - $before );
+	}
+
+	/**
+	 * A finished basic report first, then a real key so tokens can be renewed.
+	 */
+	private function with_report(): array {
+		$this->assertSame( array( 'result' => 'finished' ), $this->run_check( 'basic' ) );
+		DecayLab::stop();
+		Credentials::assume_openssl( null );
+		delete_option( Events::OPTION );
+		return array( get_option( Pages::REPORT_OPTION ), $this->live() );
+	}
+
+	/**
+	 * Start the basic lab; the first page request, not the dates one, starts failing.
+	 *
+	 * @param string $mode  The lab's failure mode.
+	 * @param int    $times How many answers fail.
+	 */
+	private function fail_on_first_read( string $mode, int $times ): void {
+		$armed = false;
+		DecayLab::start(
+			'basic',
+			static function ( array $request ) use ( &$armed, $mode, $times ) {
+				if ( ! $armed && in_array( 'page', $request['body']['dimensions'] ?? array(), true ) ) {
+					$armed = true;
+					DecayLab::fail( $mode, $times );
+				}
+			}
+		);
+		DecayLab::token();
+	}
+
+	private function use_real_key(): void {
+		require_once dirname( __DIR__, 2 ) . '/fixtures/google/TestKey.php';
+		update_option( Credentials::OPTION, json_decode( \Performant\ContentDecayAlerts\Tests\TestKey::json(), true ), false );
+		delete_transient( Credentials::TOKEN_TRANSIENT );
+	}
+
+	/**
+	 * A failed answer on the first read stops the check with its reason and leaves the report alone.
+	 *
+	 * @dataProvider stops
+	 * @param string $mode   The lab's failure mode.
+	 * @param int    $times  How many answers fail.
+	 * @param string $reason The stop reason.
+	 */
+	public function test_every_failed_answer_stops_with_its_reason( string $mode, int $times, string $reason ) {
+		list( $report, $live ) = $this->with_report();
+		$this->use_real_key();
+		$this->fail_on_first_read( $mode, $times );
+		$this->assertSame( array( 'result' => $reason ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+
+		$this->assertSame( $report, get_option( Pages::REPORT_OPTION ) );
+		$this->assertSame( $live, $this->live() );
+		$this->assertSame( 0, $this->staged() );
+		$state = Status::state();
+		$this->assertSame( 'stopped', $state['last_check']['result'] );
+		$this->assertSame( $reason, $state['failure']['reason'] );
+		$this->assertSame( 'refused' === $reason ? 'Decay lab: bad request' : '', $state['failure']['message'] );
+		$this->assertSame( 'access' === $reason ? 'red' : 'amber', Status::header()['colour'] );
+		$summary = array_filter( Events::lines( 50 ), static fn( $e ) => 'check' === $e['kind'] );
+		$this->assertCount( 1, $summary );
+		$this->assertSame( $reason, array_values( $summary )[0]['code'] );
+	}
+
+	public static function stops(): array {
+		return array(
+			'400'        => array( '400', PHP_INT_MAX, 'refused' ),
+			'403'        => array( '403', PHP_INT_MAX, 'access' ),
+			'403-quota'  => array( '403-quota', PHP_INT_MAX, 'quota' ),
+			'429'        => array( '429', PHP_INT_MAX, 'quota' ),
+			'500 x3'     => array( '500', PHP_INT_MAX, 'unreachable' ),
+			'timeout'    => array( 'timeout', PHP_INT_MAX, 'unreachable' ),
+			'401 always' => array( '401', PHP_INT_MAX, 'access' ),
+		);
+	}
+
+	public function test_three_server_errors_make_exactly_three_requests_for_the_page() {
+		$this->fail_on_first_read( '500', 3 );
+		$this->assertSame( array( 'result' => 'unreachable' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		$this->assertCount( 3, $this->page_requests() );
+	}
+
+	public function test_a_single_500_or_401_does_not_stop_the_check() {
+		$this->use_real_key();
+		$this->fail_on_first_read( '500', 1 );
+		$this->assertSame( array( 'result' => 'finished' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+
+		DecayLab::stop();
+		$this->fail_on_first_read( '401', 1 );
+		$this->assertSame( array( 'result' => 'finished' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+	}
+
+	public function test_a_refused_or_unreachable_token_and_no_openssl() {
+		$this->use_real_key();
+		DecayLab::start( 'basic' );
+		DecayLab::token( 'refused' );
+		$this->assertSame( array( 'result' => 'access' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+
+		DecayLab::stop();
+		delete_transient( Credentials::TOKEN_TRANSIENT );
+		DecayLab::start( 'basic' );
+		DecayLab::token( 'timeout' );
+		$this->assertSame( array( 'result' => 'unreachable' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+
+		DecayLab::stop();
+		Credentials::assume_openssl( false );
+		delete_transient( Credentials::TOKEN_TRANSIENT );
+		DecayLab::start( 'basic' );
+		$this->assertSame( array( 'result' => 'no-openssl' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		Credentials::assume_openssl( null );
+	}
+
+	public function test_an_empty_set_stops_as_no_data() {
+		$this->assertSame( array( 'result' => 'no-data' ), $this->run_check( 'empty' ) );
+		$this->assertSame( 'no-data', Status::state()['failure']['reason'] );
+		$this->assertSame( 0, $this->staged() );
+	}
+
+	public function test_a_failure_in_the_first_period_read_is_logged_per_call_without_secrets() {
+		$this->fail_on_first_read( '500', 3 );
+		$this->assertSame( array( 'result' => 'unreachable' ), Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) ) );
+		$lines = Events::lines( 50 );
+		$this->assertCount( 3, array_filter( $lines, static fn( $e ) => 'google' === $e['kind'] && 'http-500' === $e['code'] && 'failed' === $e['result'] ) );
+		$this->assertCount( 1, array_filter( $lines, static fn( $e ) => 'check' === $e['kind'] ) );
+		$this->assertStringNotContainsString( '@', wp_json_encode( array_column( $lines, 'data' ) ) );
+		$this->assertStringNotContainsString( 'example.com', wp_json_encode( array_column( $lines, 'data' ) ) );
+		$this->assertStringNotContainsString( 'http', wp_json_encode( array_column( $lines, 'data' ) ) );
+	}
+
+	public function test_a_finished_check_clears_an_earlier_failure() {
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '403' );
+		Jobs::run_to_end( 'check', array( 'trigger' => 'cli' ) );
+		$this->assertSame( 'access', Status::state()['failure']['reason'] );
+
+		DecayLab::stop();
+		$this->assertSame( array( 'result' => 'finished' ), $this->run_check( 'basic' ) );
+		$this->assertNull( Status::state()['failure'] );
+		$this->assertSame( 'green', Status::header()['colour'] );
+		$this->assertCount( 2, array_filter( Events::lines( 50 ), static fn( $e ) => 'check' === $e['kind'] ) );
+	}
+
+	public function test_cancel_after_the_dates_batch_cleans_up_and_keeps_the_old_failure() {
+		list( $report, $live ) = $this->with_report();
+		Status::update_state(
+			array(
+				'failure' => array(
+					'reason'  => 'quota',
+					'message' => '',
+					'time'    => 1,
+				),
+			)
+		);
+		DecayLab::start( 'basic' );
+		$id = CheckJob::start( 'now' );
+		Jobs::run_batch( $id );
+		$this->assertTrue( Jobs::cancel() );
+		Jobs::run_batch( $id );
+
+		$this->assertSame( $report, get_option( Pages::REPORT_OPTION ) );
+		$this->assertSame( $live, $this->live() );
+		$this->assertSame( 0, $this->staged() );
+		$state = Status::state();
+		$this->assertSame( 'cancelled', $state['last_check']['result'] );
+		$this->assertSame( 'quota', $state['failure']['reason'] );
 	}
 }
