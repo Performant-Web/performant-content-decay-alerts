@@ -224,4 +224,17 @@ class StatusTest extends WP_UnitTestCase {
 		Status::header();
 		$this->assertLessThanOrEqual( 2, $wpdb->num_queries - $before );
 	}
+
+	public function test_update_state_merges_and_does_not_autoload() {
+		global $wpdb;
+		Status::update_state( array( 'last_tried_at' => 5 ) );
+		Status::update_state( array( 'email_failed' => true ) );
+		$state = Status::state();
+		$this->assertTrue( $state['email_failed'] );
+		$this->assertSame( 5, $state['last_tried_at'] );
+		$this->assertContains(
+			$wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Status::STATE_OPTION ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			array( 'off', 'no', 'auto-off' )
+		);
+	}
 }

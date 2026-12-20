@@ -30,6 +30,7 @@ final class Plugin {
 
 		Lifecycle::register();
 		Core\Jobs::register_runner();
+		Rest::register();
 		if ( is_admin() ) {
 			Admin\Screen::register();
 		}

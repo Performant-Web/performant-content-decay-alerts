@@ -53,6 +53,20 @@ final class DecayLab {
 	private static $failure = null;
 
 	/**
+	 * How the token endpoint answers (issued, refused, timeout), or null when it is not served.
+	 *
+	 * @var string|null
+	 */
+	private static $token = null;
+
+	/**
+	 * The sites file being served (a name in sites/), or null when not served.
+	 *
+	 * @var string|null
+	 */
+	private static $sites = null;
+
+	/**
 	 * Start answering from a set.
 	 *
 	 * @param string        $name       Set file name without .php.
@@ -62,7 +76,36 @@ final class DecayLab {
 		self::stop();
 		self::$set        = require __DIR__ . '/sets/' . basename( $name ) . '.php';
 		self::$on_request = $on_request;
-		add_filter( 'pre_http_request', array( self::class, 'answer' ), 10, 3 );
+		self::listen();
+	}
+
+	/**
+	 * Serve Google's token endpoint.
+	 *
+	 * @param string $mode issued, refused or timeout.
+	 */
+	public static function token( string $mode = 'issued' ): void {
+		self::$token = $mode;
+		self::listen();
+	}
+
+	/**
+	 * Serve the Search Console sites list from a file of sites/.
+	 *
+	 * @param string $name File name without .json: domain, prefix, two-prefixes, none or api-disabled.
+	 */
+	public static function sites( string $name = 'domain' ): void {
+		self::$sites = basename( $name );
+		self::listen();
+	}
+
+	/**
+	 * Hook the answering filter, once.
+	 */
+	private static function listen(): void {
+		if ( ! has_filter( 'pre_http_request', array( self::class, 'answer' ) ) ) {
+			add_filter( 'pre_http_request', array( self::class, 'answer' ), 10, 3 );
+		}
 	}
 
 	/**
@@ -74,6 +117,8 @@ final class DecayLab {
 		self::$requests   = array();
 		self::$on_request = null;
 		self::$failure    = null;
+		self::$token      = null;
+		self::$sites      = null;
 	}
 
 	/**
@@ -108,6 +153,12 @@ final class DecayLab {
 	 */
 	public static function answer( $pre, $args, $url ) {
 		$method = strtoupper( (string) ( $args['method'] ?? 'GET' ) );
+		if ( null !== self::$token && 'POST' === $method && 'https://oauth2.googleapis.com/token' === $url ) {
+			return self::record_and( $url, array(), 'token_answer' );
+		}
+		if ( null !== self::$sites && 'GET' === $method && 'https://www.googleapis.com/webmasters/v3/sites' === $url ) {
+			return self::record_and( $url, array(), 'sites_answer' );
+		}
 		$match  = 'POST' === $method && preg_match( '#^https://www\.googleapis\.com/webmasters/v3/sites/[^/]+/searchAnalytics/query$#', (string) $url );
 		if ( ! $match || null === self::$set ) {
 			return $pre;
@@ -137,6 +188,62 @@ final class DecayLab {
 			return self::response( 200, self::dates() );
 		}
 		return self::pages_answer( $body );
+	}
+
+	/**
+	 * Record an answered request, then build its answer with the named method.
+	 *
+	 * @param string $url    Request URL.
+	 * @param array  $body   Decoded body.
+	 * @param string $method The answer method.
+	 * @return array|\WP_Error
+	 */
+	private static function record_and( string $url, array $body, string $method ) {
+		self::$requests[] = array(
+			'url'  => $url,
+			'body' => $body,
+		);
+		if ( null !== self::$on_request ) {
+			call_user_func( self::$on_request, end( self::$requests ) );
+		}
+		return self::$method();
+	}
+
+	/**
+	 * The token endpoint's answer for the mode.
+	 *
+	 * @return array|\WP_Error
+	 */
+	private static function token_answer() {
+		if ( 'timeout' === self::$token ) {
+			return new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+		}
+		if ( 'refused' === self::$token ) {
+			return self::response( 400, array( 'error' => 'invalid_grant' ) );
+		}
+		return self::response(
+			200,
+			array(
+				'access_token' => 'lab-token',
+				'expires_in'   => 3599,
+				'token_type'   => 'Bearer',
+			)
+		);
+	}
+
+	/**
+	 * The sites list: the file with <home> and <host> filled in; api-disabled answers 403.
+	 *
+	 * @return array
+	 */
+	private static function sites_answer(): array {
+		$json = (string) file_get_contents( __DIR__ . '/sites/' . self::$sites . '.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture.
+		$json = str_replace(
+			array( '<home>', '<host>' ),
+			array( self::origin(), (string) wp_parse_url( home_url(), PHP_URL_HOST ) ),
+			$json
+		);
+		return self::response( 'api-disabled' === self::$sites ? 403 : 200, (array) json_decode( $json, true ) );
 	}
 
 	/**
@@ -219,18 +326,24 @@ final class DecayLab {
 	}
 
 	/**
+	 * The home URL's scheme, host and port: what <home> stands for in the sites files.
+	 *
+	 * @return string
+	 */
+	private static function origin(): string {
+		$origin = wp_parse_url( home_url(), PHP_URL_SCHEME ) . '://' . wp_parse_url( home_url(), PHP_URL_HOST );
+		$port   = wp_parse_url( home_url(), PHP_URL_PORT );
+		return $port ? $origin . ':' . $port : $origin;
+	}
+
+	/**
 	 * A period's rows, sorted by clicks descending, then URL ascending.
 	 *
 	 * @param string $period current, previous or year.
 	 * @return array
 	 */
 	private static function rows( string $period ): array {
-		$origin = wp_parse_url( home_url(), PHP_URL_SCHEME ) . '://' . wp_parse_url( home_url(), PHP_URL_HOST );
-		$port   = wp_parse_url( home_url(), PHP_URL_PORT );
-		if ( $port ) {
-			$origin .= ':' . $port;
-		}
-
+		$origin = self::origin();
 		$rows = array();
 		foreach ( self::$set['pages'] as $path => $periods ) {
 			$data = $periods[ $period ] ?? null;
