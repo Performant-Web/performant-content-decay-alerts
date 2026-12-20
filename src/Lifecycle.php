@@ -1,0 +1,277 @@
+<?php
+/**
+ * Activate, upgrade, deactivate and uninstall: the pages table and everything the plugin stores (SPEC §14, CORE C12).
+ *
+ * @package Performant\ContentDecayAlerts
+ */
+
+namespace Performant\ContentDecayAlerts;
+
+/**
+ * Owns the pages table's life on each site. It never throws and never prints.
+ */
+final class Lifecycle {
+
+	public const DB_VERSION = 1;
+
+	public const VERSION_OPTION = 'perfdecay_db_version';
+
+	public const CRON_HOOK = 'perfdecay_weekly_check';
+
+	/**
+	 * Options removed on uninstall, SPEC §9. The kept ones are listed in KEPT_OPTIONS.
+	 */
+	private const OPTIONS = array(
+		'perfdecay_weekly',
+		'perfdecay_email',
+		'perfdecay_google_key',
+		'perfdecay_google_property',
+		'perfdecay_state',
+		'perfdecay_keep_data',
+	);
+
+	/**
+	 * Options that stay when the owner chose to keep the data.
+	 */
+	private const KEPT_OPTIONS = array( self::VERSION_OPTION, 'perfdecay_report' );
+
+	/**
+	 * Sites handled at a time when walking a network.
+	 */
+	private const SITES_PER_PAGE = 100;
+
+	/**
+	 * Hook the multisite site lifecycle.
+	 */
+	public static function register(): void {
+		add_action( 'wp_initialize_site', array( self::class, 'on_new_site' ), 20 );
+		add_action( 'wp_uninitialize_site', array( self::class, 'on_deleted_site' ) );
+	}
+
+	/**
+	 * The current site's table name.
+	 */
+	public static function table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'perfdecay_pages';
+	}
+
+	/**
+	 * Create or migrate the table on this site. Returns '' on success, else the database error.
+	 */
+	public static function install(): string {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		$suppressed       = $wpdb->suppress_errors( true );
+		$wpdb->last_error = '';
+		dbDelta( self::schema() );
+		$error = trim( $wpdb->last_error );
+		$wpdb->suppress_errors( $suppressed );
+
+		if ( ! self::table_exists() ) {
+			return '' !== $error ? $error : 'The table was not created';
+		}
+		update_option( self::VERSION_OPTION, self::DB_VERSION, true );
+		return '';
+	}
+
+	/**
+	 * Install only when the stored version is missing or old; a current site costs no query.
+	 */
+	public static function ensure(): string {
+		if ( (int) get_option( self::VERSION_OPTION, 0 ) >= self::DB_VERSION ) {
+			return '';
+		}
+		return self::install();
+	}
+
+	/**
+	 * Activation: a single site gets its table; network activation installs nothing (SPEC §11).
+	 *
+	 * @param bool $network_wide Whether activated for the whole network.
+	 */
+	public static function activate( $network_wide = false ): void {
+		if ( ! $network_wide ) {
+			self::install();
+		}
+	}
+
+	/**
+	 * Deactivation: staging rows and the schedule go; the table, report and settings stay.
+	 *
+	 * @param bool $network_wide Whether deactivated for the whole network.
+	 */
+	public static function deactivate( $network_wide = false ): void {
+		if ( ! $network_wide || ! is_multisite() ) {
+			self::deactivate_site();
+			return;
+		}
+		self::each_site( array( self::class, 'deactivate_site' ) );
+	}
+
+	/**
+	 * A new site gets its table once WordPress has created its own.
+	 *
+	 * @param \WP_Site $site The new site.
+	 */
+	public static function on_new_site( $site ): void {
+		switch_to_blog( (int) $site->blog_id );
+		self::install();
+		restore_current_blog();
+	}
+
+	/**
+	 * A site being deleted loses its table.
+	 *
+	 * @param \WP_Site $site The site being deleted.
+	 */
+	public static function on_deleted_site( $site ): void {
+		switch_to_blog( (int) $site->blog_id );
+		self::drop_table();
+		delete_option( self::VERSION_OPTION );
+		restore_current_blog();
+	}
+
+	/**
+	 * Uninstall on the current site (uninstall.php walks the sites).
+	 */
+	public static function uninstall(): void {
+		$keep = (bool) get_option( 'perfdecay_keep_data' );
+
+		foreach ( self::OPTIONS as $option ) {
+			delete_option( $option );
+		}
+		delete_transient( 'perfdecay_google_token' );
+		wp_clear_scheduled_hook( self::CRON_HOOK );
+		self::remove_folder();
+
+		if ( ! $keep ) {
+			self::drop_table();
+			foreach ( self::KEPT_OPTIONS as $option ) {
+				delete_option( $option );
+			}
+		}
+	}
+
+	/**
+	 * Run a callback on every site of the network, 100 at a time.
+	 *
+	 * @param callable $callback Called with the site switched in.
+	 */
+	public static function each_site( callable $callback ): void {
+		$offset = 0;
+		$count  = 0;
+		do {
+			$ids   = get_sites(
+				array(
+					'number' => self::SITES_PER_PAGE,
+					'offset' => $offset,
+					'fields' => 'ids',
+				)
+			);
+			$count = count( $ids );
+			foreach ( $ids as $id ) {
+				switch_to_blog( (int) $id );
+				call_user_func( $callback );
+				restore_current_blog();
+			}
+			$offset += self::SITES_PER_PAGE;
+		} while ( self::SITES_PER_PAGE === $count );
+	}
+
+	/**
+	 * Deactivation on the current site.
+	 */
+	public static function deactivate_site(): void {
+		global $wpdb;
+		wp_clear_scheduled_hook( self::CRON_HOOK );
+		if ( self::table_exists() ) {
+			$suppressed = $wpdb->suppress_errors( true );
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE gen = 1', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->suppress_errors( $suppressed );
+		}
+	}
+
+	/**
+	 * The CREATE TABLE statement, in the form dbDelta reads (SPEC §9).
+	 */
+	private static function schema(): string {
+		global $wpdb;
+		$table   = self::table();
+		$charset = $wpdb->get_charset_collate();
+
+		return "CREATE TABLE {$table} (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  gen TINYINT NOT NULL DEFAULT 0,
+  url_hash CHAR(32) NOT NULL,
+  url TEXT NOT NULL,
+  object_type VARCHAR(8) NOT NULL DEFAULT 'other',
+  object_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  cur_clicks INT UNSIGNED NULL,
+  prev_clicks INT UNSIGNED NULL,
+  year_clicks INT UNSIGNED NULL,
+  cur_impr INT UNSIGNED NULL,
+  prev_impr INT UNSIGNED NULL,
+  year_impr INT UNSIGNED NULL,
+  cur_pos DECIMAL(6,2) NULL,
+  prev_pos DECIMAL(6,2) NULL,
+  year_pos DECIMAL(6,2) NULL,
+  status VARCHAR(10) NOT NULL DEFAULT '',
+  hint VARCHAR(12) NULL,
+  lost INT UNSIGNED NOT NULL DEFAULT 0,
+  flagged_since DATE NULL,
+  notified TINYINT(1) NOT NULL DEFAULT 0,
+  ignored TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY  (id),
+  UNIQUE KEY url_hash_gen (url_hash,gen),
+  KEY gen_status_lost (gen,status,lost),
+  KEY gen_cur_clicks (gen,cur_clicks),
+  KEY gen_lost (gen,lost)
+) {$charset};";
+	}
+
+	/**
+	 * Whether this site's table exists.
+	 */
+	private static function table_exists(): bool {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		$found      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( self::table() ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->suppress_errors( $suppressed );
+		return self::table() === $found;
+	}
+
+	/**
+	 * Drop this site's table; fine when it is already gone.
+	 */
+	private static function drop_table(): void {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
+		$wpdb->suppress_errors( $suppressed );
+	}
+
+	/**
+	 * Delete the uploads folder and its files, if there is one.
+	 */
+	private static function remove_folder(): void {
+		$uploads = wp_upload_dir( null, false );
+		$folder  = $uploads['basedir'] . '/performant-content-decay-alerts';
+		if ( ! is_dir( $folder ) ) {
+			return;
+		}
+		$items = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $folder, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $items as $item ) {
+			if ( $item->isDir() && ! $item->isLink() ) {
+				rmdir( $item->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+			} else {
+				wp_delete_file( $item->getPathname() );
+			}
+		}
+		rmdir( $folder ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+	}
+}
