@@ -8,7 +8,7 @@ const PLUGIN = 'performant-content-decay-alerts/performant-content-decay-alerts'
 
 type Entry = { key: string; label: string };
 
-const OURS: Entry[] = [];
+const OURS: Entry[] = [ { key: 'tools.php → tools.php?page=performant-content-decay-alerts', label: 'Content Decay' } ];
 
 async function menuSnapshot( page: Page ): Promise< Entry[] > {
 	await page.goto( '/wp-admin/index.php' );
