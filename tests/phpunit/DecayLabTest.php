@@ -178,8 +178,7 @@ class DecayLabTest extends WP_UnitTestCase {
 
 	public function test_other_requests_are_not_answered() {
 		DecayLab::start( 'basic' );
-		$this->assertFalse( DecayLab::answer( false, array( 'method' => 'POST' ), 'https://oauth2.googleapis.com/token' ) );
-		$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), self::URL ) );
+				$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), self::URL ) );
 		$this->assertSame( array(), DecayLab::requests() );
 	}
 
@@ -189,5 +188,35 @@ class DecayLabTest extends WP_UnitTestCase {
 		$this->assertSame( 500, wp_remote_retrieve_response_code( $this->query( array( 'dimensions' => array( 'date' ) ) ) ) );
 		$this->assertSame( 200, wp_remote_retrieve_response_code( $this->query( array( 'dimensions' => array( 'date' ) ) ) ) );
 		$this->assertCount( 2, DecayLab::requests() );
+	}
+
+	public function test_token_modes() {
+		DecayLab::token();
+		$ok = wp_remote_post( 'https://oauth2.googleapis.com/token', array( 'body' => array( 'a' => 'b' ) ) );
+		$this->assertSame( 200, wp_remote_retrieve_response_code( $ok ) );
+		$this->assertSame( 'lab-token', json_decode( wp_remote_retrieve_body( $ok ), true )['access_token'] );
+
+		DecayLab::token( 'refused' );
+		$refused = wp_remote_post( 'https://oauth2.googleapis.com/token' );
+		$this->assertSame( 400, wp_remote_retrieve_response_code( $refused ) );
+		$this->assertSame( 'invalid_grant', json_decode( wp_remote_retrieve_body( $refused ), true )['error'] );
+
+		DecayLab::token( 'timeout' );
+		$this->assertWPError( wp_remote_post( 'https://oauth2.googleapis.com/token' ) );
+		$this->assertCount( 3, DecayLab::requests() );
+	}
+
+	public function test_sites_files_and_stop() {
+		DecayLab::sites();
+		$body = json_decode( wp_remote_retrieve_body( wp_remote_get( 'https://www.googleapis.com/webmasters/v3/sites' ) ), true );
+		$this->assertSame( 'sc-domain:' . wp_parse_url( home_url(), PHP_URL_HOST ), $body['siteEntry'][0]['siteUrl'] );
+		$this->assertSame( 'http://' . wp_parse_url( home_url(), PHP_URL_HOST ) . '/', $body['siteEntry'][2]['siteUrl'] );
+
+		DecayLab::sites( 'api-disabled' );
+		$this->assertSame( 403, wp_remote_retrieve_response_code( wp_remote_get( 'https://www.googleapis.com/webmasters/v3/sites' ) ) );
+
+		DecayLab::stop();
+		$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), 'https://www.googleapis.com/webmasters/v3/sites' ) );
+		$this->assertSame( array(), DecayLab::requests() );
 	}
 }

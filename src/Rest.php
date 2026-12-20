@@ -1,0 +1,217 @@
+<?php
+/**
+ * The REST routes (SPEC §8 F7, §9, CORE C4). This file holds the Google connection routes.
+ *
+ * @package Performant\ContentDecayAlerts
+ */
+
+namespace Performant\ContentDecayAlerts;
+
+use Performant\ContentDecayAlerts\Google\Credentials;
+use Performant\ContentDecayAlerts\Google\Property;
+use Performant\ContentDecayAlerts\Google\Token;
+use WP_Error;
+use WP_REST_Request;
+use WP_REST_Response;
+use WP_REST_Server;
+
+/**
+ * Registers `performant-decay/v1`. Every route needs the owner's capability; WordPress's cookie nonce
+ * (X-WP-Nonce) is what makes a request count as logged in. Errors are WP_Error with a status.
+ */
+final class Rest {
+
+	public const NAMESPACE = 'performant-decay/v1';
+
+	/**
+	 * Hook the routes. Nothing else runs until a REST request arrives.
+	 */
+	public static function register(): void {
+		add_action( 'rest_api_init', array( self::class, 'routes' ) );
+	}
+
+	/**
+	 * Register the routes.
+	 */
+	public static function routes(): void {
+		self::route(
+			'/google/key',
+			WP_REST_Server::CREATABLE,
+			'save_key',
+			array(
+				'key' => array(
+					'type'      => 'string',
+					'required'  => true,
+					'maxLength' => Credentials::MAX_BYTES,
+				),
+			)
+		);
+		self::route( '/google/key', WP_REST_Server::DELETABLE, 'disconnect' );
+		self::route( '/google/properties', WP_REST_Server::READABLE, 'properties' );
+		self::route(
+			'/google/property',
+			WP_REST_Server::CREATABLE,
+			'choose_property',
+			array(
+				'siteUrl' => array(
+					'type'     => 'string',
+					'required' => true,
+				),
+			)
+		);
+	}
+
+	/**
+	 * POST /google/key: check the key, test it with Google, store it, look for the property.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function save_key( WP_REST_Request $request ) {
+		if ( 'none' !== Status::connection() ) {
+			return self::error( 'perfdecay_has_key', __( 'Disconnect first to change keys.', 'performant-content-decay-alerts' ), 409 );
+		}
+		$key = Credentials::parse( (string) $request['key'] );
+		if ( is_wp_error( $key ) ) {
+			return $key;
+		}
+		$token = Token::get( $key, true );
+		if ( is_wp_error( $token ) ) {
+			Token::forget();
+			return self::with_status( $token, 'perfdecay_token_refused' === $token->get_error_code() ? 400 : 502 );
+		}
+		Credentials::store( $key );
+
+		$found = Property::resolve( $token, $key['client_email'] );
+		if ( is_wp_error( $found ) ) {
+			$found = array(
+				'state'      => 'key',
+				'property'   => null,
+				'candidates' => array(),
+				'message'    => $found->get_error_message(),
+			);
+		}
+		$found['client_email'] = $key['client_email'];
+		return new WP_REST_Response( $found );
+	}
+
+	/**
+	 * GET /google/properties: Retry.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function properties() {
+		$key = Credentials::get();
+		if ( null === $key ) {
+			return self::no_key();
+		}
+		$token = Token::get( $key );
+		if ( is_wp_error( $token ) ) {
+			return self::with_status( $token, 502 );
+		}
+		$found = Property::resolve( $token, $key['client_email'] );
+		if ( is_wp_error( $found ) ) {
+			return $found;
+		}
+		$found['client_email'] = $key['client_email'];
+		return new WP_REST_Response( $found );
+	}
+
+	/**
+	 * POST /google/property: the owner's pick.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function choose_property( WP_REST_Request $request ) {
+		$key = Credentials::get();
+		if ( null === $key ) {
+			return self::no_key();
+		}
+		$token = Token::get( $key );
+		if ( is_wp_error( $token ) ) {
+			return self::with_status( $token, 502 );
+		}
+		$site_url = (string) $request['siteUrl'];
+		$result   = Property::choose( $token, $key['client_email'], $site_url );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		return new WP_REST_Response(
+			array(
+				'state'    => 'connected',
+				'property' => $site_url,
+			)
+		);
+	}
+
+	/**
+	 * DELETE /google/key: Disconnect. Keeps the report and the table.
+	 *
+	 * @return WP_REST_Response
+	 */
+	public static function disconnect(): WP_REST_Response {
+		Core\Jobs::cancel();
+		Credentials::forget();
+		update_option( 'perfdecay_weekly', 0, false );
+		update_option( 'perfdecay_email', 0, false );
+		wp_unschedule_hook( Lifecycle::CRON_HOOK );
+		Status::update_state(
+			array(
+				'failure'        => null,
+				'cant_read_sent' => false,
+				'email_failed'   => false,
+			)
+		);
+		return new WP_REST_Response( array( 'state' => 'none' ) );
+	}
+
+	/**
+	 * Register one route with the mandatory capability check and an args schema.
+	 *
+	 * @param non-falsy-string    $path     Route path.
+	 * @param string              $methods  HTTP methods.
+	 * @param string              $callback Method of this class.
+	 * @param array<string,mixed> $args     Argument schema.
+	 */
+	private static function route( string $path, string $methods, string $callback, array $args = array() ): void {
+		register_rest_route(
+			self::NAMESPACE,
+			$path,
+			array(
+				'methods'             => $methods,
+				'callback'            => array( self::class, $callback ),
+				'permission_callback' => static fn(): bool => current_user_can( Admin\Screen::capability() ),
+				'args'                => $args,
+			)
+		);
+	}
+
+	/**
+	 * The 409 for a route that needs a key.
+	 */
+	private static function no_key(): WP_Error {
+		return self::error( 'perfdecay_no_key', __( 'No Google key is saved.', 'performant-content-decay-alerts' ), 409 );
+	}
+
+	/**
+	 * An error in CORE C4's shape.
+	 *
+	 * @param string $code    Error code.
+	 * @param string $message Text for the owner.
+	 * @param int    $status  HTTP status.
+	 */
+	private static function error( string $code, string $message, int $status ): WP_Error {
+		return new WP_Error( $code, $message, array( 'status' => $status ) );
+	}
+
+	/**
+	 * The same error with an HTTP status.
+	 *
+	 * @param WP_Error $error  The error.
+	 * @param int      $status HTTP status.
+	 */
+	private static function with_status( WP_Error $error, int $status ): WP_Error {
+		return self::error( (string) $error->get_error_code(), $error->get_error_message(), $status );
+	}
+}

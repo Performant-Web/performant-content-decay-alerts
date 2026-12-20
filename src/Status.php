@@ -64,6 +64,15 @@ final class Status {
 	}
 
 	/**
+	 * Merge changes into the run state and save it as one JSON string, autoload off. The only writer of the option.
+	 *
+	 * @param array<string,mixed> $changes Keys to set.
+	 */
+	public static function update_state( array $changes ): void {
+		update_option( self::STATE_OPTION, (string) wp_json_encode( array_merge( self::state(), $changes ) ), false );
+	}
+
+	/**
 	 * The first matching line of the header table.
 	 *
 	 * @param string $table_error What Lifecycle::ensure() returned on this visit.
