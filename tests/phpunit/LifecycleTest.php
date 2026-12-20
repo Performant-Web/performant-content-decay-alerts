@@ -1,0 +1,166 @@
+<?php
+/**
+ * The pages table, its version, deactivation and uninstall (SPEC §14).
+ *
+ * @package Performant\ContentDecayAlerts
+ */
+
+namespace Performant\ContentDecayAlerts\Tests;
+
+use Performant\ContentDecayAlerts\Lifecycle;
+use WP_UnitTestCase;
+
+/**
+ * Covers Lifecycle on a single site and, in the multisite group, on a network.
+ */
+class LifecycleTest extends WP_UnitTestCase {
+
+	public function set_up() {
+		parent::set_up();
+		// SHOW TABLES does not list temporary tables, so let this table be real.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->drop();
+		delete_option( Lifecycle::VERSION_OPTION );
+	}
+
+	public function tear_down() {
+		$this->drop();
+		parent::tear_down();
+	}
+
+	private function drop(): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Lifecycle::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
+	}
+
+	private function exists( string $table ): bool {
+		global $wpdb;
+		return $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	private function set_all_options(): void {
+		foreach ( array( 'weekly', 'email', 'google_key', 'google_property', 'state', 'report' ) as $name ) {
+			update_option( 'perfdecay_' . $name, 'x', false );
+		}
+		set_transient( 'perfdecay_google_token', 'x', 3600 );
+		wp_schedule_event( time() + 3600, 'weekly', Lifecycle::CRON_HOOK );
+	}
+
+	public function test_install_creates_the_table_with_columns_and_indexes() {
+		global $wpdb;
+		$this->assertSame( '', Lifecycle::install() );
+		$table = Lifecycle::table();
+
+		$columns = $wpdb->get_col( "SHOW COLUMNS FROM `{$table}`" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$this->assertSame(
+			array( 'id', 'gen', 'url_hash', 'url', 'object_type', 'object_id', 'cur_clicks', 'prev_clicks', 'year_clicks', 'cur_impr', 'prev_impr', 'year_impr', 'cur_pos', 'prev_pos', 'year_pos', 'status', 'hint', 'lost', 'flagged_since', 'notified', 'ignored' ),
+			$columns
+		);
+
+		$indexes = array();
+		foreach ( $wpdb->get_results( "SHOW INDEX FROM `{$table}`" ) as $row ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$indexes[ $row->Key_name ][] = $row->Column_name; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+		}
+		$this->assertCount( 5, $indexes ); // The primary key and SPEC §9's four.
+		$this->assertContains( array( 'url_hash', 'gen' ), $indexes );
+		$this->assertContains( array( 'gen', 'status', 'lost' ), $indexes );
+		$this->assertContains( array( 'gen', 'cur_clicks' ), $indexes );
+		$this->assertContains( array( 'gen', 'lost' ), $indexes );
+
+		$this->assertSame( 1, (int) get_option( Lifecycle::VERSION_OPTION ) );
+		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Lifecycle::VERSION_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertContains( $autoload, array( 'yes', 'on', 'auto-on', 'auto' ) );
+
+		$this->assertSame( '', Lifecycle::install() );
+		$this->assertCount( 21, $wpdb->get_col( "SHOW COLUMNS FROM `{$table}`" ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	public function test_ensure_costs_no_query_when_current_and_installs_when_missing() {
+		global $wpdb;
+		Lifecycle::install();
+		wp_load_alloptions();
+		$before = $wpdb->num_queries;
+		$this->assertSame( '', Lifecycle::ensure() );
+		$this->assertSame( $before, $wpdb->num_queries );
+
+		$this->drop();
+		delete_option( Lifecycle::VERSION_OPTION );
+		$this->assertSame( '', Lifecycle::ensure() );
+		$this->assertTrue( $this->exists( Lifecycle::table() ) );
+	}
+
+	public function test_a_failed_create_returns_an_error_and_writes_no_version() {
+		$reject = static function ( $query ) {
+			return 0 === strpos( ltrim( $query ), 'CREATE TABLE' ) ? '' : $query;
+		};
+		add_filter( 'query', $reject );
+		$log = ini_get( 'error_log' );
+		$this->assertNotSame( '', Lifecycle::install() );
+		remove_filter( 'query', $reject );
+
+		$this->assertFalse( get_option( Lifecycle::VERSION_OPTION ) );
+		$this->assertFalse( $this->exists( Lifecycle::table() ) );
+		$this->assertSame( $log, ini_get( 'error_log' ) );
+	}
+
+	public function test_deactivate_drops_staging_rows_and_the_schedule_only() {
+		global $wpdb;
+		Lifecycle::install();
+		$this->set_all_options();
+		foreach ( array( 0, 1 ) as $gen ) {
+			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				Lifecycle::table(),
+				array(
+					'gen'      => $gen,
+					'url_hash' => md5( (string) $gen ),
+					'url'      => 'https://example.org/' . $gen,
+				)
+			);
+		}
+
+		Lifecycle::deactivate();
+
+		$this->assertSame( array( '0' ), $wpdb->get_col( $wpdb->prepare( 'SELECT gen FROM %i', Lifecycle::table() ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->assertSame( 'x', get_option( 'perfdecay_report' ) );
+		$this->assertSame( 'x', get_option( 'perfdecay_google_key' ) );
+	}
+
+	public function test_deactivate_without_a_table_is_quiet() {
+		Lifecycle::deactivate();
+		$this->assertFalse( $this->exists( Lifecycle::table() ) );
+	}
+
+	public function test_uninstall_removes_everything() {
+		Lifecycle::install();
+		$this->set_all_options();
+		$dir = wp_upload_dir( null, false )['basedir'] . '/performant-content-decay-alerts';
+		wp_mkdir_p( $dir );
+		file_put_contents( $dir . '/import.csv', 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		Lifecycle::uninstall();
+
+		$this->assertFalse( $this->exists( Lifecycle::table() ) );
+		foreach ( array( 'db_version', 'report', 'weekly', 'email', 'google_key', 'google_property', 'state', 'keep_data' ) as $name ) {
+			$this->assertFalse( get_option( 'perfdecay_' . $name ), $name );
+		}
+		$this->assertFalse( get_transient( 'perfdecay_google_token' ) );
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->assertDirectoryDoesNotExist( $dir );
+		Lifecycle::uninstall(); // Already gone: no error.
+	}
+
+	public function test_uninstall_with_keep_data_keeps_the_table_and_report_but_not_the_key() {
+		Lifecycle::install();
+		$this->set_all_options();
+		update_option( 'perfdecay_keep_data', 1, false );
+
+		Lifecycle::uninstall();
+
+		$this->assertTrue( $this->exists( Lifecycle::table() ) );
+		$this->assertSame( 'x', get_option( 'perfdecay_report' ) );
+		$this->assertSame( 1, (int) get_option( Lifecycle::VERSION_OPTION ) );
+		$this->assertFalse( get_option( 'perfdecay_google_key' ) );
+	}
+}
