@@ -19,6 +19,7 @@ final class Status {
 		self::STATE_OPTION,
 		'perfdecay_weekly',
 		'perfdecay_email',
+		'perfdecay_keep_data',
 		'perfdecay_google_key',
 		'perfdecay_google_property',
 	);

@@ -222,4 +222,19 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'data-ignored="0"', $html );
 		$this->assertStringContainsString( '>Stop ignoring</button>', $html );
 	}
+
+	public function test_switches_show_only_when_connected_and_keep_data_always() {
+		$html = $this->render();
+		$this->assertStringNotContainsString( 'Check every week', $html );
+		$this->assertStringContainsString( 'Keep data when the plugin is deleted', $html );
+		$this->assertStringContainsString( 'The Google key is always deleted.', $html );
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		$this->assertStringNotContainsString( 'Check every week', $this->render() );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		$html = $this->render( array( 'tab' => 'connection' ) );
+		$this->assertStringContainsString( 'Check every week', $html );
+		$this->assertMatchesRegularExpression( '/id="perfdecay-email"[^>]*disabled/', $html );
+		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-weekly"[^>]*checked/', $html );
+		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-keep-data"[^>]*checked/', $html );
+	}
 }

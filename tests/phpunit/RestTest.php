@@ -218,4 +218,58 @@ class RestTest extends WP_UnitTestCase {
 			$this->assertSame( 401, $this->call( $r[0], $r[1], $junk )->get_status(), implode( ' ', $r ) );
 		}
 	}
+
+	private function settings( array $params ) {
+		$request = new WP_REST_Request( 'POST', '/performant-decay/v1/settings' );
+		$request->set_body_params( $params );
+		return rest_do_request( $request );
+	}
+
+	private function connect(): void {
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+	}
+
+	public function test_settings_refuse_the_switches_when_not_connected() {
+		$this->assertSame( 409, $this->settings( array( 'weekly' => true ) )->get_status() );
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->assertSame( 200, $this->settings( array( 'keep_data' => true ) )->get_status() );
+		$this->assertSame( '1', (string) get_option( 'perfdecay_keep_data' ) );
+		$this->assertSame( 'off', $this->autoload( 'perfdecay_keep_data' ) );
+		$this->assertSame( 400, $this->settings( array() )->get_status() );
+	}
+
+	public function test_settings_weekly_and_email() {
+		$this->connect();
+		update_option( 'perfdecay_email', 0, false );
+		$this->assertSame( 400, $this->settings( array( 'email' => true ) )->get_status() );
+		$this->assertSame( '0', (string) get_option( 'perfdecay_email' ) );
+		$this->assertSame( 200, $this->settings( array( 'weekly' => true ) )->get_status() );
+		$this->assertNotFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->assertSame( 200, $this->settings( array( 'email' => true ) )->get_status() );
+		$this->assertSame( '1', (string) get_option( 'perfdecay_email' ) );
+		Status::update_state( array( 'email_failed' => true ) );
+		$this->settings( array( 'email' => false ) );
+		$this->assertFalse( Status::state()['email_failed'] );
+		$this->settings( array( 'email' => true ) );
+		$answer = $this->settings( array( 'weekly' => false ) );
+		$this->assertSame(
+			array(
+				'weekly'    => false,
+				'email'     => false,
+				'keep_data' => false,
+			),
+			$answer->get_data()
+		);
+		$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+		$this->settings( array( 'weekly' => true ) );
+		$this->assertSame( '0', (string) get_option( 'perfdecay_email' ) );
+	}
+
+	public function test_settings_roles_and_logged_out() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $this->settings( array( 'keep_data' => true ) )->get_status() );
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->settings( array( 'keep_data' => true ) )->get_status() );
+	}
 }

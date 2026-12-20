@@ -125,6 +125,7 @@ final class Screen {
 		echo '<div class="wrap"><h1>' . esc_html__( 'Content Decay', 'performant-content-decay-alerts' ) . '</h1>';
 		self::header_box();
 		self::job_box();
+		self::switches_box();
 		echo '<nav class="nav-tab-wrapper">';
 		foreach ( $tabs as $slug => $label ) {
 			printf(
@@ -143,6 +144,7 @@ final class Screen {
 			self::report_line( $report );
 			self::table( $report, $query, 'all' === $tab );
 		}
+		self::footer();
 		echo '</div>';
 	}
 
@@ -189,6 +191,32 @@ final class Screen {
 			}
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * The two switches (SPEC §8 F5), shown while connected.
+	 */
+	public static function switches_box(): void {
+		if ( 'connected' !== Status::connection() ) {
+			return;
+		}
+		$weekly = (bool) get_option( 'perfdecay_weekly' );
+		$email  = $weekly && get_option( 'perfdecay_email' );
+		$to     = (string) apply_filters( 'perfdecay_email_to', get_option( 'admin_email' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Our own hook.
+		echo '<div id="perfdecay-switches" class="perfdecay-switches"><div id="perfdecay-switches-notice" role="alert"></div>';
+		echo '<p><label><input type="checkbox" id="perfdecay-weekly" data-field="weekly"' . checked( $weekly, true, false ) . ' /> ' . esc_html__( 'Check every week', 'performant-content-decay-alerts' ) . '</label></p>';
+		echo '<p><label><input type="checkbox" id="perfdecay-email" data-field="email"' . checked( (bool) $email, true, false ) . disabled( $weekly, false, false ) . ' /> ' . esc_html__( 'Email me when pages start losing clicks', 'performant-content-decay-alerts' ) . '</label>';
+		/* translators: %s: the email address. */
+		echo ' ' . esc_html( sprintf( __( '(to %s)', 'performant-content-decay-alerts' ), $to ) ) . '</p></div>';
+	}
+
+	/**
+	 * The foot of every tab: Keep data (SPEC §8 F7, §14).
+	 */
+	private static function footer(): void {
+		echo '<div id="perfdecay-footer" class="perfdecay-footer"><div id="perfdecay-footer-notice" role="alert"></div>';
+		echo '<p><label><input type="checkbox" id="perfdecay-keep-data" data-field="keep_data"' . checked( (bool) get_option( 'perfdecay_keep_data' ), true, false ) . ' /> ' . esc_html__( 'Keep data when the plugin is deleted', 'performant-content-decay-alerts' ) . '</label><br />';
+		echo '<span class="description">' . esc_html__( 'The Google key is always deleted.', 'performant-content-decay-alerts' ) . '</span></p></div>';
 	}
 
 	/**
