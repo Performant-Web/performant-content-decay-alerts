@@ -7,6 +7,7 @@
 
 namespace Performant\ContentDecayAlerts\Admin;
 
+use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Lifecycle;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Rule;
@@ -66,7 +67,8 @@ final class Screen {
 		if ( 'tools_page_' . self::SLUG !== $hook ) {
 			return;
 		}
-		wp_enqueue_script( 'perfdecay-screen', plugins_url( 'assets/screen.js', PERFDECAY_FILE ), array( 'wp-api-fetch' ), PERFDECAY_VERSION, true );
+		wp_enqueue_script( 'perfdecay-screen', plugins_url( 'assets/screen.js', PERFDECAY_FILE ), array( 'wp-api-fetch', 'wp-i18n' ), PERFDECAY_VERSION, true );
+		wp_set_script_translations( 'perfdecay-screen', 'performant-content-decay-alerts' );
 	}
 
 	/**
@@ -122,6 +124,7 @@ final class Screen {
 
 		echo '<div class="wrap"><h1>' . esc_html__( 'Content Decay', 'performant-content-decay-alerts' ) . '</h1>';
 		self::header_box();
+		self::job_box();
 		echo '<nav class="nav-tab-wrapper">';
 		foreach ( $tabs as $slug => $label ) {
 			printf(
@@ -186,6 +189,59 @@ final class Screen {
 			}
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * Check now, or the running job's progress and Cancel (SPEC §8 F7). Rendering reads saved state only.
+	 */
+	private static function job_box(): void {
+		$job = Jobs::status();
+		echo '<div id="perfdecay-job" class="perfdecay-job">';
+		echo '<div id="perfdecay-job-notice" role="alert"></div>';
+		if ( null !== $job ) {
+			echo '<p><span id="perfdecay-progress" aria-live="polite">' . esc_html( self::progress_line( $job ) ) . '</span> ';
+			echo '<button type="button" class="button" id="perfdecay-cancel">' . esc_html__( 'Cancel', 'performant-content-decay-alerts' ) . '</button></p>';
+		} elseif ( 'connected' === Status::connection() ) {
+			echo '<p><button type="button" class="button button-primary" id="perfdecay-check">' . esc_html__( 'Check now', 'performant-content-decay-alerts' ) . '</button></p>';
+		}
+		echo '</div>';
+	}
+
+	/**
+	 * One line for the running job's step, in plain words.
+	 *
+	 * @param array<string,mixed> $job Jobs::status().
+	 */
+	public static function progress_line( array $job ): string {
+		$progress = (array) ( $job['progress'] ?? array() );
+		if ( ! empty( $job['cancelling'] ) ) {
+			return __( 'Cancelling…', 'performant-content-decay-alerts' );
+		}
+		if ( 'import' === ( $job['name'] ?? '' ) ) {
+			/* translators: %s: lines read so far. */
+			return sprintf( __( 'Reading the uploaded file: %s lines…', 'performant-content-decay-alerts' ), number_format_i18n( (int) ( $progress['lines'] ?? 0 ) ) );
+		}
+		switch ( $progress['step'] ?? 'dates' ) {
+			case 'read':
+				$periods = array(
+					'current'  => __( 'current', 'performant-content-decay-alerts' ),
+					'previous' => __( 'previous', 'performant-content-decay-alerts' ),
+					'year'     => __( 'year-ago', 'performant-content-decay-alerts' ),
+				);
+				return sprintf(
+					/* translators: 1: current, previous or year-ago; 2: pages read so far. */
+					__( 'Reading the %1$s period: %2$s pages so far…', 'performant-content-decay-alerts' ),
+					$periods[ $progress['period'] ?? 'current' ] ?? $periods['current'],
+					number_format_i18n( (int) ( $progress['rows_read'] ?? 0 ) )
+				);
+			case 'judge':
+				/* translators: %s: pages judged so far. */
+				return sprintf( __( 'Judging %s pages…', 'performant-content-decay-alerts' ), number_format_i18n( (int) ( $progress['rows_judged'] ?? 0 ) ) );
+			case 'swap':
+				return __( 'Saving the report…', 'performant-content-decay-alerts' );
+			default:
+				return __( 'Asking Google for the latest day with final data…', 'performant-content-decay-alerts' );
+		}
 	}
 
 	/**

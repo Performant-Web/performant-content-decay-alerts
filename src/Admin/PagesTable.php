@@ -7,6 +7,7 @@
 
 namespace Performant\ContentDecayAlerts\Admin;
 
+use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Hints;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Rule;
@@ -62,6 +63,13 @@ final class PagesTable extends \WP_List_Table {
 	private array $counts = array();
 
 	/**
+	 * The running job, or null.
+	 *
+	 * @var array<string,mixed>|null
+	 */
+	private ?array $job;
+
+	/**
 	 * Posts of this page of rows, by id.
 	 *
 	 * @var array<int,\WP_Post>
@@ -87,6 +95,7 @@ final class PagesTable extends \WP_List_Table {
 		$this->query  = $query;
 		$this->all    = $all;
 		$this->rule   = Screen::rule( $report );
+		$this->job    = Jobs::status();
 	}
 
 	/**
@@ -96,6 +105,7 @@ final class PagesTable extends \WP_List_Table {
 	 */
 	public function get_columns() {
 		return array(
+			'cb'          => '<input type="checkbox" />',
 			'page'        => __( 'Page', 'performant-content-decay-alerts' ),
 			'status'      => __( 'Status', 'performant-content-decay-alerts' ),
 			'what'        => __( 'What changed', 'performant-content-decay-alerts' ),
@@ -104,6 +114,49 @@ final class PagesTable extends \WP_List_Table {
 			'impressions' => __( 'Impressions', 'performant-content-decay-alerts' ),
 			'position'    => __( 'Position', 'performant-content-decay-alerts' ),
 			'flagged'     => __( 'Flagged since', 'performant-content-decay-alerts' ),
+		);
+	}
+
+	/**
+	 * Bulk actions; assets/screen.js sends them to POST /pages/ignore (at most 50 rows a page).
+	 *
+	 * @return array<string,string>
+	 */
+	protected function get_bulk_actions() {
+		return array(
+			'ignore'   => __( 'Ignore', 'performant-content-decay-alerts' ),
+			'unignore' => __( 'Stop ignoring', 'performant-content-decay-alerts' ),
+		);
+	}
+
+	/**
+	 * Checkbox column.
+	 *
+	 * @param array<string,mixed> $item The row.
+	 */
+	public function column_cb( $item ): string {
+		return '<input type="checkbox" name="ids[]" value="' . esc_attr( (string) $item['id'] ) . '" />';
+	}
+
+	/**
+	 * The Ignore or Stop ignoring row action; disabled while a job runs.
+	 *
+	 * @param array<string,mixed> $item The row.
+	 */
+	private function ignore_action( array $item ): string {
+		$ignored = 'ignored' === $item['status'];
+		$busy    = null !== $this->job;
+		return $this->row_actions(
+			array(
+				'ignore' => sprintf(
+					'<button type="button" class="button-link perfdecay-ignore" data-id="%d" data-ignored="%d"%s>%s</button>',
+					(int) $item['id'],
+					$ignored ? 0 : 1,
+					$busy ? ' disabled title="' . esc_attr__( 'A check is running', 'performant-content-decay-alerts' ) . '"' : '',
+					esc_html( $ignored ? __( 'Stop ignoring', 'performant-content-decay-alerts' ) : __( 'Ignore', 'performant-content-decay-alerts' ) )
+				),
+			),
+			true
 		);
 	}
 
@@ -230,7 +283,7 @@ final class PagesTable extends \WP_List_Table {
 		$url  = (string) $item['url'];
 		$post = $this->posts[ (int) $item['object_id'] ] ?? null;
 		if ( ! $post ) {
-			return esc_html( $url ) . '<br /><a href="' . esc_url( $url ) . '">' . esc_html__( 'View', 'performant-content-decay-alerts' ) . '</a>';
+			return esc_html( $url ) . '<br /><a href="' . esc_url( $url ) . '">' . esc_html__( 'View', 'performant-content-decay-alerts' ) . '</a>' . $this->ignore_action( $item );
 		}
 		$title = get_the_title( $post );
 		$out   = '<strong>' . esc_html( '' !== $title ? $title : __( '(no title)', 'performant-content-decay-alerts' ) ) . '</strong><br />';
@@ -251,7 +304,7 @@ final class PagesTable extends \WP_List_Table {
 		if ( $this->modified_in_period( $post ) ) {
 			$out .= esc_html__( ' (inside the period: its effect may not show yet)', 'performant-content-decay-alerts' );
 		}
-		return $out;
+		return $out . $this->ignore_action( $item );
 	}
 
 	/**
