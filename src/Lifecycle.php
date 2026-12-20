@@ -8,6 +8,7 @@
 namespace Performant\ContentDecayAlerts;
 
 use Performant\ContentDecayAlerts\Core\Events;
+use Performant\ContentDecayAlerts\Core\Jobs;
 
 /**
  * Owns the pages table's life on each site. It never throws and never prints.
@@ -30,6 +31,9 @@ final class Lifecycle {
 		'perfdecay_google_property',
 		'perfdecay_state',
 		'perfdecay_keep_data',
+		Jobs::OPTION,
+		Jobs::LOCK,
+		Jobs::CANCEL,
 	);
 
 	/**
@@ -146,6 +150,7 @@ final class Lifecycle {
 		}
 		delete_transient( 'perfdecay_google_token' );
 		wp_clear_scheduled_hook( self::CRON_HOOK );
+		wp_unschedule_hook( Jobs::HOOK );
 		self::remove_folder();
 
 		if ( ! $keep ) {
@@ -188,6 +193,7 @@ final class Lifecycle {
 	public static function deactivate_site(): void {
 		global $wpdb;
 		wp_clear_scheduled_hook( self::CRON_HOOK );
+		Jobs::stop_all();
 		if ( self::table_exists() ) {
 			$suppressed = $wpdb->suppress_errors( true );
 			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE gen = 1', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
