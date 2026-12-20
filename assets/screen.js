@@ -157,8 +157,27 @@
 		} );
 	}
 
+	function switches() {
+		document.addEventListener( 'change', function ( event ) {
+			var box = event.target;
+			var field = box && box.dataset ? box.dataset.field : '';
+			if ( ! field ) {
+				return;
+			}
+			var data = {};
+			data[ field ] = box.checked;
+			var id = box.closest( '#perfdecay-footer' ) ? 'perfdecay-footer-notice' : 'perfdecay-switches-notice';
+			notice( id, '' );
+			window.wp.apiFetch( { path: base + '/settings', method: 'POST', data: data } ).then( reload ).catch( function ( error ) {
+				box.checked = ! box.checked;
+				notice( id, ( error && error.message ) || 'Something went wrong.' );
+			} );
+		} );
+	}
+
 	jobBox();
 	ignoring();
+	switches();
 
 	if ( ! root ) {
 		return;

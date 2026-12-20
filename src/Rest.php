@@ -64,6 +64,16 @@ final class Rest {
 		self::route( '/check/cancel', WP_REST_Server::CREATABLE, 'cancel' );
 		self::route( '/status', WP_REST_Server::READABLE, 'status' );
 		self::route(
+			'/settings',
+			WP_REST_Server::CREATABLE,
+			'settings',
+			array(
+				'weekly'    => array( 'type' => 'boolean' ),
+				'email'     => array( 'type' => 'boolean' ),
+				'keep_data' => array( 'type' => 'boolean' ),
+			)
+		);
+		self::route(
 			'/pages/ignore',
 			WP_REST_Server::CREATABLE,
 			'ignore',
@@ -221,6 +231,51 @@ final class Rest {
 				'job'        => $job,
 				'header'     => Status::header( Lifecycle::ensure() ),
 				'connection' => Status::connection(),
+			)
+		);
+	}
+
+	/**
+	 * POST /settings: the weekly and email switches and Keep data. Checks first; nothing is written when one fails.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function settings( WP_REST_Request $request ) {
+		$given = array_intersect( array( 'weekly', 'email', 'keep_data' ), array_keys( $request->get_params() ) );
+		if ( ! $given ) {
+			return self::error( 'rest_missing_callback_param', __( 'Send at least one of weekly, email or keep_data.', 'performant-content-decay-alerts' ), 400 );
+		}
+		$weekly = $request->has_param( 'weekly' ) ? (bool) $request['weekly'] : null;
+		$email  = $request->has_param( 'email' ) ? (bool) $request['email'] : null;
+		$keep   = $request->has_param( 'keep_data' ) ? (bool) $request['keep_data'] : null;
+
+		if ( ( $weekly || $email ) && 'connected' !== Status::connection() ) {
+			return self::error( 'perfdecay_not_connected', __( 'Connect Search Console first.', 'performant-content-decay-alerts' ), 409 );
+		}
+		if ( $email && ! ( null === $weekly ? (bool) get_option( 'perfdecay_weekly' ) : $weekly ) ) {
+			return self::error( 'perfdecay_email_needs_weekly', __( 'Switch on the weekly check first.', 'performant-content-decay-alerts' ), 400 );
+		}
+
+		if ( false === $weekly ) {
+			Schedule::switch_off();
+		} elseif ( $weekly && ! get_option( 'perfdecay_weekly' ) ) {
+			Schedule::switch_on();
+		}
+		if ( null !== $email && false !== $weekly ) {
+			update_option( 'perfdecay_email', $email ? 1 : 0, false );
+		}
+		if ( false === $email || false === $weekly ) {
+			Status::update_state( array( 'email_failed' => false ) );
+		}
+		if ( null !== $keep ) {
+			update_option( 'perfdecay_keep_data', $keep ? 1 : 0, false );
+		}
+		return new WP_REST_Response(
+			array(
+				'weekly'    => (bool) get_option( 'perfdecay_weekly' ),
+				'email'     => (bool) get_option( 'perfdecay_email' ),
+				'keep_data' => (bool) get_option( 'perfdecay_keep_data' ),
 			)
 		);
 	}
