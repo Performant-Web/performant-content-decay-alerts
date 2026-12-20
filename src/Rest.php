@@ -10,6 +10,7 @@ namespace Performant\ContentDecayAlerts;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Google\Property;
 use Performant\ContentDecayAlerts\Google\Token;
+use Performant\ContentDecayAlerts\Jobs\CheckJob;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -55,6 +56,30 @@ final class Rest {
 			array(
 				'siteUrl' => array(
 					'type'     => 'string',
+					'required' => true,
+				),
+			)
+		);
+		self::route( '/check', WP_REST_Server::CREATABLE, 'check' );
+		self::route( '/check/cancel', WP_REST_Server::CREATABLE, 'cancel' );
+		self::route( '/status', WP_REST_Server::READABLE, 'status' );
+		self::route(
+			'/pages/ignore',
+			WP_REST_Server::CREATABLE,
+			'ignore',
+			array(
+				'ids'     => array(
+					'type'     => 'array',
+					'required' => true,
+					'minItems' => 1,
+					'maxItems' => 50,
+					'items'    => array(
+						'type'    => 'integer',
+						'minimum' => 1,
+					),
+				),
+				'ignored' => array(
+					'type'     => 'boolean',
 					'required' => true,
 				),
 			)
@@ -164,6 +189,57 @@ final class Rest {
 			)
 		);
 		return new WP_REST_Response( array( 'state' => 'none' ) );
+	}
+
+	/**
+	 * POST /check: Check now.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function check() {
+		$id = CheckJob::start( 'now' );
+		return is_wp_error( $id ) ? $id : new WP_REST_Response( array( 'job' => $id ), 202 );
+	}
+
+	/**
+	 * POST /check/cancel: stop the running check or import; 200 even when none runs.
+	 */
+	public static function cancel(): WP_REST_Response {
+		return new WP_REST_Response( array( 'cancelling' => Core\Jobs::cancel() ) );
+	}
+
+	/**
+	 * GET /status: the running job, the status header and the connection.
+	 */
+	public static function status(): WP_REST_Response {
+		$job = Core\Jobs::status();
+		if ( null !== $job ) {
+			unset( $job['id'], $job['args'] );
+		}
+		return new WP_REST_Response(
+			array(
+				'job'        => $job,
+				'header'     => Status::header( Lifecycle::ensure() ),
+				'connection' => Status::connection(),
+			)
+		);
+	}
+
+	/**
+	 * POST /pages/ignore: Ignore or Stop ignoring; refused while a job runs so no Ignore is lost at the swap.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function ignore( WP_REST_Request $request ) {
+		if ( null !== Core\Jobs::status() ) {
+			return self::error( 'perfdecay_busy', __( 'A check is running. Try again when it has finished.', 'performant-content-decay-alerts' ), 409 );
+		}
+		$done = Pages::set_ignored( (array) $request['ids'], (bool) $request['ignored'], (string) wp_date( 'Y-m-d' ) );
+		if ( is_wp_error( $done ) ) {
+			return $done;
+		}
+		return new WP_REST_Response( array( 'counts' => Pages::count_by_status() ) );
 	}
 
 	/**
