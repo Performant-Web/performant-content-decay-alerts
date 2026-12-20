@@ -18,6 +18,8 @@ final class Pages {
 
 	private const IGNORE_CAP = 1000;
 
+	private const ROW_CAP = 10000;
+
 	public const STATUSES = array( 'ignored', 'low', 'declining', 'dip', 'recent', 'slow', 'steady' );
 
 	private const PERIODS = array(
@@ -329,6 +331,17 @@ final class Pages {
 			return (int) $value;
 		}
 		return self::IGNORE_CAP;
+	}
+
+	/**
+	 * The most rows read from Google for a period: the filter's whole number from 500 to 10,000, else 10,000.
+	 */
+	public static function max_rows(): int {
+		$value = apply_filters( 'perfdecay_max_rows', self::ROW_CAP );
+		if ( is_numeric( $value ) && floor( (float) $value ) === (float) $value && $value >= 500 && $value <= self::ROW_CAP ) {
+			return (int) $value;
+		}
+		return self::ROW_CAP;
 	}
 
 	/**
