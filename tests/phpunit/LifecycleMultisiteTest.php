@@ -69,7 +69,8 @@ class LifecycleMultisiteTest extends WP_UnitTestCase {
 	}
 
 	public function test_cleaned_network_creates_no_table_for_new_or_existing_sites() {
-		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		// A filter, not a stored option: creating a site runs DDL, which commits the test's transaction and would leave the option behind for later tests.
+		add_filter( 'pre_site_option_' . Lifecycle::CLEANED_OPTION, '__return_true' );
 		$id = self::factory()->blog->create();
 		$this->assertFalse( $this->exists( $id ) );
 
