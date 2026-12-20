@@ -30,10 +30,14 @@
 		window.location.reload();
 	}
 
+	function failure( error ) {
+		return ( error && error.message ) || window.wp.i18n.__( 'Something went wrong.', 'performant-content-decay-alerts' );
+	}
+
 	function request( options, noticeId, done ) {
 		notice( noticeId, '' );
 		window.wp.apiFetch( options ).then( done ).catch( function ( error ) {
-			notice( noticeId, ( error && error.message ) || 'Something went wrong.' );
+			notice( noticeId, failure( error ) );
 		} );
 	}
 
@@ -170,7 +174,7 @@
 			notice( id, '' );
 			window.wp.apiFetch( { path: base + '/settings', method: 'POST', data: data } ).then( reload ).catch( function ( error ) {
 				box.checked = ! box.checked;
-				notice( id, ( error && error.message ) || 'Something went wrong.' );
+				notice( id, failure( error ) );
 			} );
 		} );
 	}
@@ -216,7 +220,7 @@
 		var use = document.createElement( 'button' );
 		use.type = 'button';
 		use.className = 'button';
-		use.textContent = 'Use this property';
+		use.textContent = window.wp.i18n.__( 'Use this property', 'performant-content-decay-alerts' );
 		use.addEventListener( 'click', function () {
 			var chosen = mount.querySelector( 'input:checked' );
 			call( { path: base + '/google/property', method: 'POST', data: { siteUrl: chosen.value } }, reload );
