@@ -16,6 +16,10 @@ final class Pages {
 
 	private const MAX_ROWS = 500;
 
+	private const IGNORE_CAP = 1000;
+
+	public const STATUSES = array( 'ignored', 'low', 'declining', 'dip', 'recent', 'slow', 'steady' );
+
 	private const PERIODS = array(
 		'current'  => 'cur',
 		'previous' => 'prev',
@@ -246,6 +250,187 @@ final class Pages {
 	public static function report(): array {
 		$decoded = json_decode( (string) get_option( self::REPORT_OPTION, '' ), true );
 		return is_array( $decoded ) ? $decoded : array();
+	}
+
+	/**
+	 * Flagged live rows, biggest loss first; ties by more current impressions (nulls last), then the lower id.
+	 *
+	 * @param int $paged    Page number, from 1.
+	 * @param int $per_page Rows a page.
+	 * @return array{rows:array<int,array<string,mixed>>,total:int}
+	 */
+	public static function flagged( int $paged = 1, int $per_page = 50 ): array {
+		return self::all(
+			array(
+				'status'   => 'flagged',
+				'paged'    => $paged,
+				'per_page' => $per_page,
+			)
+		);
+	}
+
+	/**
+	 * Live rows, filtered and sorted.
+	 *
+	 * @param array<string,mixed> $args status ('' every row, 'flagged' or one stored status), search (part of the URL), orderby (lost|cur_clicks), order (desc|asc), paged, per_page.
+	 * @return array{rows:array<int,array<string,mixed>>,total:int}
+	 */
+	public static function all( array $args ): array {
+		global $wpdb;
+		$status   = (string) ( $args['status'] ?? '' );
+		$search   = (string) ( $args['search'] ?? '' );
+		$orderby  = 'cur_clicks' === ( $args['orderby'] ?? '' ) ? 'cur_clicks' : 'lost';
+		$order    = 'asc' === ( $args['order'] ?? '' ) ? 'ASC' : 'DESC';
+		$per_page = max( 1, (int) ( $args['per_page'] ?? 50 ) );
+		$offset   = ( max( 1, (int) ( $args['paged'] ?? 1 ) ) - 1 ) * $per_page;
+
+		$where = 'gen = 0';
+		if ( 'flagged' === $status ) {
+			$where .= ' AND status IN (' . implode( ', ', array_fill( 0, count( Rule::FLAGGED ), '%s' ) ) . ')';
+			$where  = $wpdb->prepare( $where, Rule::FLAGGED ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		} elseif ( in_array( $status, self::STATUSES, true ) ) {
+			$where .= $wpdb->prepare( ' AND status = %s', $status );
+		}
+		if ( '' !== $search ) {
+			$where .= $wpdb->prepare( ' AND url LIKE %s', '%' . $wpdb->esc_like( $search ) . '%' );
+		}
+		$ties = 'lost' === $orderby ? 'cur_impr IS NULL ASC, cur_impr DESC, id ASC' : 'id ASC';
+		$sql  = $wpdb->prepare( 'SELECT * FROM %i WHERE ', Lifecycle::table() ) . $where
+			. ' ORDER BY ' . $orderby . ' ' . $order . ', ' . $ties
+			. $wpdb->prepare( ' LIMIT %d OFFSET %d', $per_page, $offset );
+		$rows = self::rows( $sql );
+		$n    = self::rows( $wpdb->prepare( 'SELECT COUNT(*) AS n FROM %i WHERE ', Lifecycle::table() ) . $where );
+		return array(
+			'rows'  => $rows,
+			'total' => (int) ( $n[0]['n'] ?? 0 ),
+		);
+	}
+
+	/**
+	 * Live rows per status, every status present.
+	 *
+	 * @return array<string,int>
+	 */
+	public static function count_by_status(): array {
+		global $wpdb;
+		$counts = array_fill_keys( self::STATUSES, 0 );
+		foreach ( self::rows( $wpdb->prepare( 'SELECT status, COUNT(*) AS n FROM %i WHERE gen = 0 GROUP BY status', Lifecycle::table() ) ) as $row ) {
+			$counts[ $row['status'] ] = (int) $row['n'];
+		}
+		return $counts;
+	}
+
+	/**
+	 * The most pages that may be ignored: the filter's whole number from 1 to 1,000, else 1,000.
+	 */
+	public static function max_ignored(): int {
+		$value = apply_filters( 'perfdecay_max_ignored', self::IGNORE_CAP );
+		if ( is_numeric( $value ) && floor( (float) $value ) === (float) $value && $value >= 1 && $value <= self::IGNORE_CAP ) {
+			return (int) $value;
+		}
+		return self::IGNORE_CAP;
+	}
+
+	/**
+	 * Ignore or stop ignoring live rows. Nothing changes when an id is unknown or the cap would be passed.
+	 *
+	 * @param array<int,int|string> $ids     Ids of live rows.
+	 * @param bool                  $ignored True to ignore, false to stop ignoring.
+	 * @param string                $today   The site's date, Y-m-d.
+	 * @return true|\WP_Error
+	 */
+	public static function set_ignored( array $ids, bool $ignored, string $today ) {
+		global $wpdb;
+		$ids   = array_values( array_unique( array_map( 'intval', $ids ) ) );
+		$table = Lifecycle::table();
+		$found = array();
+		if ( $ids ) {
+			$sql = $wpdb->prepare( 'SELECT * FROM %i WHERE gen = 0 AND id IN (', $table )
+				. implode( ', ', array_fill( 0, count( $ids ), '%d' ) ) . ')';
+			foreach ( self::rows( $wpdb->prepare( $sql, $ids ) ) as $row ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+				$found[ (int) $row['id'] ] = $row;
+			}
+		}
+		if ( ! $ids || count( $found ) !== count( $ids ) ) {
+			return new \WP_Error( 'perfdecay_unknown_id', 'One of these pages is not in the list any more.', array( 'status' => 400 ) );
+		}
+		if ( $ignored ) {
+			return self::ignore_rows( $found );
+		}
+		$rule = self::report_rule();
+		foreach ( $found as $row ) {
+			if ( (int) $row['ignored'] ) {
+				self::unignore_row( $row, $rule, $today );
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Ignore the rows not ignored yet, within the cap.
+	 *
+	 * @param array<int,array<string,mixed>> $found Live rows by id.
+	 * @return true|\WP_Error
+	 */
+	private static function ignore_rows( array $found ) {
+		global $wpdb;
+		$new = array_keys( array_filter( $found, static fn( $row ) => ! (int) $row['ignored'] ) );
+		if ( ! $new ) {
+			return true;
+		}
+		$have = self::rows( $wpdb->prepare( 'SELECT COUNT(*) AS n FROM %i WHERE gen = 0 AND ignored = 1', Lifecycle::table() ) );
+		$cap  = self::max_ignored();
+		if ( (int) ( $have[0]['n'] ?? 0 ) + count( $new ) > $cap ) {
+			return new \WP_Error(
+				'perfdecay_ignore_cap',
+				sprintf(
+					/* translators: %s: the most pages that can be ignored, such as 1,000. */
+					__( 'You can ignore at most %s pages. Stop ignoring some first.', 'performant-content-decay-alerts' ),
+					number_format_i18n( $cap )
+				),
+				array( 'status' => 409 )
+			);
+		}
+		$sql = $wpdb->prepare( "UPDATE %i SET ignored = 1, status = 'ignored', lost = 0, hint = NULL WHERE gen = 0 AND id IN (", Lifecycle::table() )
+			. implode( ', ', array_fill( 0, count( $new ), '%d' ) ) . ')';
+		self::run( $wpdb->prepare( $sql, $new ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		return true;
+	}
+
+	/**
+	 * Judge one row again from its stored numbers.
+	 *
+	 * @param array<string,mixed> $row   The live row.
+	 * @param Rule                $rule  The report's rule.
+	 * @param string              $today The site's date.
+	 */
+	private static function unignore_row( array $row, Rule $rule, string $today ): void {
+		global $wpdb;
+		$cur    = (int) $row['cur_clicks'];
+		$prev   = (int) $row['prev_clicks'];
+		$year   = (int) $row['year_clicks'];
+		$status = $rule->status( $cur, $prev, $year );
+		$ref    = 'year' === Rule::reference( $status ) ? $row['year_impr'] : $row['prev_impr'];
+		$hint   = $rule->hint( $status, (int) $ref, null === $row['cur_impr'] ? null : (int) $row['cur_impr'] );
+		$since  = $row['flagged_since'];
+		if ( Rule::is_flagged( $status ) && empty( $since ) ) {
+			$since = $today;
+		}
+		$sql = $wpdb->prepare( 'UPDATE %i SET ignored = 0, status = %s, lost = %d, hint = ', Lifecycle::table(), $status, Rule::lost( $status, $cur, $prev, $year ) )
+			. ( null === $hint ? 'NULL' : $wpdb->prepare( '%s', $hint ) )
+			. ', flagged_since = ' . ( empty( $since ) ? 'NULL' : $wpdb->prepare( '%s', $since ) )
+			. $wpdb->prepare( ' WHERE id = %d', (int) $row['id'] );
+		self::run( $sql );
+	}
+
+	/**
+	 * The rule the stored report was judged with, or the filters' when there is no report.
+	 */
+	private static function report_rule(): Rule {
+		$n = (array) ( self::report()['rules'] ?? array() );
+		return isset( $n['min_clicks'], $n['min_drop'], $n['noise'] )
+			? Rule::from_numbers( $n['min_clicks'], $n['min_drop'], $n['noise'] )
+			: Rule::from_filters();
 	}
 
 	/**
