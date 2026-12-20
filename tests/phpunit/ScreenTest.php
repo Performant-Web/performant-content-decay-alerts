@@ -237,4 +237,22 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-weekly"[^>]*checked/', $html );
 		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-keep-data"[^>]*checked/', $html );
 	}
+
+	public function test_cleaned_network_shows_one_message_and_creates_no_table(): void {
+		$this->drop();
+		delete_option( Lifecycle::VERSION_OPTION );
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		Screen::load();
+		$html = $this->render();
+		delete_site_option( Lifecycle::CLEANED_OPTION );
+		Screen::load();
+		$this->drop();
+
+		$this->assertStringContainsString( 'This plugin&#039;s data was removed so it can be deleted. Delete the plugin, or deactivate and activate it again to start over.', $html );
+		$this->assertStringNotContainsString( 'nav-tab', $html );
+		$this->assertStringNotContainsString( 'perfdecay-footer', $html );
+		$this->assertStringNotContainsString( 'Check now', $html );
+		global $wpdb;
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( Lifecycle::table() ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
 }

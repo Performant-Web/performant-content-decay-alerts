@@ -22,6 +22,11 @@ final class Lifecycle {
 	public const CRON_HOOK = 'perfdecay_weekly_check';
 
 	/**
+	 * Network option set by `wp performant-decay cleanup --network` (SPEC §14).
+	 */
+	public const CLEANED_OPTION = 'perfdecay_cleaned';
+
+	/**
 	 * Options removed on uninstall, SPEC §9. The kept ones are listed in KEPT_OPTIONS.
 	 */
 	private const OPTIONS = array(
@@ -83,10 +88,24 @@ final class Lifecycle {
 	}
 
 	/**
+	 * Whether a network cleanup removed this plugin's data; nothing is created while it is.
+	 */
+	public static function cleaned(): bool {
+		return (bool) get_site_option( self::CLEANED_OPTION );
+	}
+
+	/**
+	 * What the screen and WP-CLI say while the data is cleaned (SPEC §14).
+	 */
+	public static function cleaned_message(): string {
+		return __( "This plugin's data was removed so it can be deleted. Delete the plugin, or deactivate and activate it again to start over.", 'performant-content-decay-alerts' );
+	}
+
+	/**
 	 * Install only when the stored version is missing or old; a current site costs no query.
 	 */
 	public static function ensure(): string {
-		if ( (int) get_option( self::VERSION_OPTION, 0 ) >= self::DB_VERSION ) {
+		if ( (int) get_option( self::VERSION_OPTION, 0 ) >= self::DB_VERSION || self::cleaned() ) {
 			return '';
 		}
 		return self::install();
@@ -98,6 +117,7 @@ final class Lifecycle {
 	 * @param bool $network_wide Whether activated for the whole network.
 	 */
 	public static function activate( $network_wide = false ): void {
+		delete_site_option( self::CLEANED_OPTION );
 		if ( ! $network_wide ) {
 			self::install();
 			self::reschedule_weekly();
@@ -132,6 +152,9 @@ final class Lifecycle {
 	 * @param \WP_Site $site The new site.
 	 */
 	public static function on_new_site( $site ): void {
+		if ( self::cleaned() ) {
+			return;
+		}
 		switch_to_blog( (int) $site->blog_id );
 		self::install();
 		restore_current_blog();

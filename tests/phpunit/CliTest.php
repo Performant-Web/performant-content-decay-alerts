@@ -197,4 +197,18 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->run_cli( 'check' ) );
 		$this->assertEmpty( tests_retrieve_phpmailer_instance()->mock_sent );
 	}
+
+	public function test_check_and_list_exit_1_with_the_cleaned_sentence_and_make_no_table(): void {
+		$this->drop();
+		delete_option( Lifecycle::VERSION_OPTION );
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		foreach ( array( 'check', 'list_' ) as $method ) {
+			WP_CLI::reset();
+			$this->assertSame( 1, $this->run_cli( $method ) );
+			$this->assertSame( Lifecycle::cleaned_message(), WP_CLI::$said[0][1] );
+		}
+		delete_site_option( Lifecycle::CLEANED_OPTION );
+		global $wpdb;
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( Lifecycle::table() ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
 }

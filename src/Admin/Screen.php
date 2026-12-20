@@ -28,6 +28,13 @@ final class Screen {
 	private static string $table_error = '';
 
 	/**
+	 * Whether a network cleanup removed the data, read once by load().
+	 *
+	 * @var bool
+	 */
+	private static bool $cleaned = false;
+
+	/**
 	 * Hook the menu.
 	 */
 	public static function register(): void {
@@ -75,6 +82,10 @@ final class Screen {
 	 * On our screen only: make sure the table exists, then read the saved state once.
 	 */
 	public static function load(): void {
+		self::$cleaned = Lifecycle::cleaned();
+		if ( self::$cleaned ) {
+			return;
+		}
 		self::$table_error = Lifecycle::ensure();
 		Status::prime();
 	}
@@ -123,6 +134,10 @@ final class Screen {
 		$tab   = isset( $query['tab'] ) && isset( $tabs[ $query['tab'] ] ) ? (string) $query['tab'] : 'losing';
 
 		echo '<div class="wrap"><h1>' . esc_html__( 'Content Decay', 'performant-content-decay-alerts' ) . '</h1>';
+		if ( self::$cleaned ) {
+			echo '<p>' . esc_html( Lifecycle::cleaned_message() ) . '</p></div>';
+			return;
+		}
 		self::header_box();
 		self::job_box();
 		self::switches_box();

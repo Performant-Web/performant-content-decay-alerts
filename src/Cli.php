@@ -142,6 +142,9 @@ final class Cli {
 	 * Create the table if it's missing (an older multisite site gets it here), or stop.
 	 */
 	private function ensure_table(): void {
+		if ( Lifecycle::cleaned() ) {
+			\WP_CLI::error( Lifecycle::cleaned_message() );
+		}
 		$error = Lifecycle::ensure();
 		if ( '' !== $error ) {
 			/* translators: %s: the database error. */
