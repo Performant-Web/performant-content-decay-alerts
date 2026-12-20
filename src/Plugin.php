@@ -29,6 +29,9 @@ final class Plugin {
 		self::$booted = true;
 
 		Lifecycle::register();
+		if ( is_admin() ) {
+			Admin\Screen::register();
+		}
 
 		/**
 		 * Fires once the plugin has booted.
