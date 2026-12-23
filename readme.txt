@@ -95,4 +95,5 @@ WP-CLI (`wp performant-decay`):
 
 = 0.1.0 =
 * In development.
+* Tools → Privacy offers suggested privacy-policy text that names Google Search Console and what the plugin keeps on your site.
 * Site Health → Info has a Performant Content Decay Alerts section: the report's source, date and counts, the weekly check and email settings, the last check's result and the log, never the Google key or any page address.
