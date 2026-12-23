@@ -9,6 +9,7 @@ namespace Performant\ContentDecayAlerts;
 
 use Performant\ContentDecayAlerts\Core\Events;
 use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Core\Jobs\Queue;
 
 /**
  * Owns the pages table's life on each site. It never throws and never prints.
@@ -189,7 +190,7 @@ final class Lifecycle {
 		delete_transient( 'perfdecay_google_token' );
 		wp_unschedule_hook( self::CRON_HOOK );
 		wp_unschedule_hook( Jobs::HOOK );
-		Jobs::purge_scheduled();
+		Queue::purge();
 		self::remove_folder();
 
 		if ( ! $keep ) {

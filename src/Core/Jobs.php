@@ -7,23 +7,21 @@
 
 namespace Performant\ContentDecayAlerts\Core;
 
+use Performant\ContentDecayAlerts\Core\Jobs\Lock;
+use Performant\ContentDecayAlerts\Core\Jobs\Queue;
+
 /**
  * Knows nothing about Google, pages or files: a job's own callbacks do the work and the clean-up.
- * Runs on Action Scheduler when it is loaded, otherwise on WP-Cron.
+ * Runs on Action Scheduler when it is loaded, otherwise on WP-Cron (Jobs\Queue); one batch at a time (Jobs\Lock).
  */
 final class Jobs {
 
-	public const HOOK = 'perfdecay_job_batch';
-
+	public const HOOK   = 'perfdecay_job_batch';
 	public const OPTION = 'perfdecay_job';
-
-	public const LOCK = 'perfdecay_job_lock';
-
+	public const LOCK   = 'perfdecay_job_lock';
 	public const CANCEL = 'perfdecay_job_cancel';
 
 	private const DEFAULT_TIME_LIMIT = 20;
-
-	private const LOCK_GRACE = 60;
 
 	/**
 	 * Registered job definitions, by name.
@@ -73,7 +71,7 @@ final class Jobs {
 			return self::busy();
 		}
 		delete_option( self::CANCEL );
-		self::schedule( $job, time() );
+		Queue::schedule( self::HOOK, self::event_args( $job ), time() );
 		return $job['id'];
 	}
 
@@ -100,8 +98,8 @@ final class Jobs {
 		if ( null === $job ) {
 			return null;
 		}
-		if ( ! self::is_scheduled( $job ) && ! self::lock_is_live( $job ) ) {
-			self::schedule( $job, time() );
+		if ( ! Queue::is_scheduled( self::HOOK, self::event_args( $job ) ) && ! Lock::is_live( self::time_limit( $job ) ) ) {
+			Queue::schedule( self::HOOK, self::event_args( $job ), time() );
 		}
 		return array(
 			'id'         => $job['id'],
@@ -126,9 +124,9 @@ final class Jobs {
 		}
 		$step = self::step( $job );
 		if ( 'locked' === $step['state'] ) {
-			self::schedule( $job, self::lock_expiry( $job ) );
+			Queue::schedule( self::HOOK, self::event_args( $job ), Lock::expiry( self::time_limit( $job ) ) );
 		} elseif ( 'more' === $step['state'] ) {
-			self::schedule( $step['job'], time() );
+			Queue::schedule( self::HOOK, self::event_args( $step['job'] ), time() );
 		}
 	}
 
@@ -145,7 +143,7 @@ final class Jobs {
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}
-		self::unschedule();
+		Queue::unschedule( self::HOOK );
 		do {
 			$job = self::current();
 			if ( null === $job ) {
@@ -167,11 +165,10 @@ final class Jobs {
 	 */
 	public static function stop_all(): void {
 		$job = self::current();
-		if ( null === $job ) {
-			return;
+		if ( null !== $job ) {
+			self::cleanup( $job, 'deactivated' );
+			self::end();
 		}
-		self::cleanup( $job, 'deactivated' );
-		self::end( $job );
 	}
 
 	/**
@@ -186,23 +183,23 @@ final class Jobs {
 			'result'   => '',
 			'progress' => $job['progress'],
 		);
-		if ( ! self::take_lock( $job ) ) {
+		if ( ! Lock::take( self::time_limit( $job ) ) ) {
 			return $out;
 		}
 		try {
 			if ( false !== get_option( self::CANCEL, false ) ) {
 				self::cleanup( $job, 'cancelled' );
-				self::end( $job );
+				self::end();
 				return array_merge( $out, array( 'state' => 'cancelled', 'result' => 'cancelled' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 			}
 			return self::call_batch( $job, $out );
 		} catch ( \Throwable $e ) {
 			Events::record( 'job', 'exception', 'failed', array( 'job' => $job['name'] ) );
 			self::cleanup( $job, 'crashed' );
-			self::end( $job );
+			self::end();
 			return array_merge( $out, array( 'state' => 'crashed', 'result' => 'crashed' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 		} finally {
-			self::release_lock();
+			Lock::release();
 		}
 	}
 
@@ -216,7 +213,7 @@ final class Jobs {
 	private static function call_batch( array $job, array $out ): array {
 		$def = self::$jobs[ $job['name'] ] ?? null;
 		if ( null === $def ) {
-			self::end( $job );
+			self::end();
 			return array_merge( $out, array( 'state' => 'crashed', 'result' => 'crashed' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 		}
 		$deadline = microtime( true ) + self::time_limit( $job );
@@ -228,59 +225,11 @@ final class Jobs {
 		$out['progress'] = $job['progress'];
 
 		if ( ! empty( $res['done'] ) ) {
-			self::end( $job );
-			$out['state']  = 'done';
-			$out['result'] = (string) ( $res['result'] ?? '' );
-			return $out;
+			self::end();
+			return array_merge( $out, array( 'state' => 'done', 'result' => (string) ( $res['result'] ?? '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 		}
 		update_option( self::OPTION, $job, false );
-		$out['state'] = 'more';
-		$out['job']   = $job;
-		return $out;
-	}
-
-	/**
-	 * Take the lock; a lock from a killed batch is taken over.
-	 *
-	 * @param array<string, mixed> $job The job state.
-	 */
-	private static function take_lock( array $job ): bool {
-		if ( add_option( self::LOCK, time(), '', false ) ) {
-			return true;
-		}
-		if ( self::lock_is_live( $job ) ) {
-			return false;
-		}
-		delete_option( self::LOCK );
-		return (bool) add_option( self::LOCK, time(), '', false );
-	}
-
-	/**
-	 * Release the lock with one query (delete_option() would read the row first).
-	 */
-	private static function release_lock(): void {
-		global $wpdb;
-		$wpdb->delete( $wpdb->options, array( 'option_name' => self::LOCK ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		wp_cache_delete( self::LOCK, 'options' );
-	}
-
-	/**
-	 * Whether a lock exists and is younger than the time limit plus a minute.
-	 *
-	 * @param array<string, mixed> $job The job state.
-	 */
-	private static function lock_is_live( array $job ): bool {
-		$taken = get_option( self::LOCK, false );
-		return false !== $taken && self::lock_expiry( $job ) > time();
-	}
-
-	/**
-	 * When the current lock stops counting as live.
-	 *
-	 * @param array<string, mixed> $job The job state.
-	 */
-	private static function lock_expiry( array $job ): int {
-		return (int) get_option( self::LOCK, time() ) + self::time_limit( $job ) + self::LOCK_GRACE;
+		return array_merge( $out, array( 'state' => 'more', 'job' => $job ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 	}
 
 	/**
@@ -312,14 +261,12 @@ final class Jobs {
 
 	/**
 	 * End the job: its state, flag, lock and pending batch go.
-	 *
-	 * @param array<string, mixed> $job The job state.
 	 */
-	private static function end( array $job ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+	private static function end(): void {
 		delete_option( self::OPTION );
 		delete_option( self::CANCEL );
 		delete_option( self::LOCK );
-		self::unschedule();
+		Queue::unschedule( self::HOOK );
 	}
 
 	/**
@@ -328,9 +275,7 @@ final class Jobs {
 	 * @return array<string, mixed>|null
 	 */
 	private static function current(): ?array {
-		if ( function_exists( 'wp_prime_option_caches' ) ) {
-			wp_prime_option_caches( array( self::OPTION, self::CANCEL, self::LOCK ) );
-		}
+		wp_prime_option_caches( array( self::OPTION, self::CANCEL, self::LOCK ) );
 		$job = get_option( self::OPTION, false );
 		return is_array( $job ) && isset( $job['id'], $job['name'] ) ? $job : null;
 	}
@@ -339,90 +284,16 @@ final class Jobs {
 	 * The 409 error.
 	 */
 	private static function busy(): \WP_Error {
-		return new \WP_Error(
-			'perfdecay_busy',
-			__( 'A job is already running.', 'performant-content-decay-alerts' ),
-			array( 'status' => 409 )
-		);
+		return new \WP_Error( 'perfdecay_busy', __( 'A job is already running.', 'performant-content-decay-alerts' ), array( 'status' => 409 ) );
 	}
 
 	/**
-	 * Schedule the job's next batch. The id and batch make each event unique.
-	 *
-	 * @param array<string, mixed> $job  The job state.
-	 * @param int                  $time When to run.
-	 */
-	private static function schedule( array $job, int $time ): void {
-		$args = array( $job['id'], (int) $job['batch'] );
-		if ( function_exists( 'as_schedule_single_action' ) ) {
-			as_schedule_single_action( $time, self::HOOK, $args, 'perfdecay' );
-			return;
-		}
-		wp_schedule_single_event( $time, self::HOOK, $args );
-	}
-
-	/**
-	 * Whether the job's next batch is scheduled.
+	 * The arguments of the job's next batch event. The id and batch make each event unique.
 	 *
 	 * @param array<string, mixed> $job The job state.
+	 * @return list<mixed>
 	 */
-	private static function is_scheduled( array $job ): bool {
-		if ( function_exists( 'as_next_scheduled_action' ) ) {
-			return false !== as_next_scheduled_action( self::HOOK, null, 'perfdecay' );
-		}
-		return false !== wp_next_scheduled( self::HOOK, array( $job['id'], (int) $job['batch'] ) );
-	}
-
-	/**
-	 * Remove the job's pending batch.
-	 */
-	private static function unschedule(): void {
-		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( self::HOOK, null, 'perfdecay' );
-		}
-		wp_unschedule_hook( self::HOOK );
-	}
-
-	/**
-	 * Uninstall: drop every Action Scheduler action of ours, finished ones too, and then the group.
-	 * Action Scheduler has no call to delete a group, so that one row goes with a query.
-	 */
-	public static function purge_scheduled(): void {
-		if ( ! class_exists( 'ActionScheduler' ) || ! \ActionScheduler::is_initialized() ) {
-			return;
-		}
-		$store = \ActionScheduler::store();
-		do {
-			$ids = $store->query_actions(
-				array(
-					'group'    => 'perfdecay',
-					'per_page' => 100,
-				)
-			);
-			foreach ( $ids as $action_id ) {
-				$store->delete_action( $action_id );
-			}
-			// A delete that fails would repeat for ever: stop when a page cannot be emptied.
-			$left = $ids ? $store->query_actions(
-				array(
-					'group'    => 'perfdecay',
-					'per_page' => 100,
-				)
-			) : array();
-		} while ( $left && $left !== $ids );
-		if ( ! $left ) {
-			self::delete_group();
-		}
-	}
-
-	/**
-	 * Delete our group's row from Action Scheduler's groups table, when it has one.
-	 */
-	private static function delete_group(): void {
-		global $wpdb;
-		$table = $wpdb->prefix . 'actionscheduler_groups';
-		if ( $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$wpdb->delete( $table, array( 'slug' => 'perfdecay' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		}
+	private static function event_args( array $job ): array {
+		return array( $job['id'], (int) $job['batch'] );
 	}
 }
