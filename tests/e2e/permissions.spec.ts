@@ -13,6 +13,7 @@ const ROUTES: Array< [ string, string ] > = [
 	[ 'POST', '/check' ],
 	[ 'POST', '/check/cancel' ],
 	[ 'GET', '/status' ],
+	[ 'POST', '/settings' ],
 	[ 'POST', '/pages/ignore' ],
 ];
 

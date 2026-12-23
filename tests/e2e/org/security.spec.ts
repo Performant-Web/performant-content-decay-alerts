@@ -8,7 +8,19 @@ import { setPluginStatus } from '../utils/main-flow';
 // refusals: anonymous, a subscriber with their own valid nonce, and the administrator with a missing
 // or wrong one. tests/e2e/fixtures/security-probe.php lists our hooks and routes, and gives a user's
 // own nonce for an action (`nonce_for`).
-const REST: string[] = [];
+// The first entry is WordPress's own index of our namespace: the probe lists it because it matches by prefix.
+// The refusals for the rest are in tests/e2e/permissions.spec.ts (a subscriber 403, no cookie 401).
+const REST: string[] = [
+	'/performant-decay/v1',
+	'/performant-decay/v1/google/key',
+	'/performant-decay/v1/google/properties',
+	'/performant-decay/v1/google/property',
+	'/performant-decay/v1/check',
+	'/performant-decay/v1/check/cancel',
+	'/performant-decay/v1/status',
+	'/performant-decay/v1/settings',
+	'/performant-decay/v1/pages/ignore',
+];
 const AJAX: string[] = [];
 const ADMIN_POST: string[] = [];
 
