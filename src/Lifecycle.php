@@ -161,6 +161,7 @@ final class Lifecycle {
 		delete_transient( 'perfdecay_google_token' );
 		wp_unschedule_hook( self::CRON_HOOK );
 		wp_unschedule_hook( Jobs::HOOK );
+		Jobs::purge_scheduled();
 		self::remove_folder();
 
 		if ( ! $keep ) {

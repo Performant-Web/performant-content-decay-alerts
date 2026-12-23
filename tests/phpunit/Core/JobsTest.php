@@ -238,4 +238,24 @@ class JobsTest extends WP_UnitTestCase {
 		Jobs::run_batch( $id, 0 );
 		$this->assertFalse( as_next_scheduled_action( Jobs::HOOK, null, 'perfdecay' ) );
 	}
+
+	public function test_uninstall_removes_action_scheduler_actions_and_the_group() {
+		global $wpdb;
+		if ( ! function_exists( 'as_next_scheduled_action' ) ) {
+			$this->markTestSkipped( 'Action Scheduler is not active on the test site.' );
+		}
+		$groups = $wpdb->prefix . 'actionscheduler_groups';
+		$id     = Jobs::start( 'count' );
+		Jobs::cancel();
+		Jobs::run_batch( $id, 0 ); // A canceled action stays in the table: it must go too.
+		$found = static function () use ( $wpdb, $groups ) {
+			return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$groups} WHERE slug = %s", 'perfdecay' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		};
+		$this->assertSame( 1, $found(), 'the group exists once a batch is scheduled' );
+
+		Lifecycle::uninstall();
+
+		$this->assertSame( 0, $found(), 'nothing with our prefix after uninstall' );
+		$this->assertSame( array(), as_get_scheduled_actions( array( 'group' => 'perfdecay' ), 'ids' ) );
+	}
 }
