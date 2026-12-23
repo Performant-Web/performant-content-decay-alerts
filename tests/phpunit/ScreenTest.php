@@ -128,6 +128,7 @@ class ScreenTest extends WP_UnitTestCase {
 		perfdecay_test_seed_report( 'basic' );
 		perfdecay_test_seed_rows( 120 );
 		wp_get_current_user();
+		Screen::load(); // Primes the options, as the real page does before it renders.
 		$before = $wpdb->num_queries;
 		$this->render();
 		$this->assertLessThanOrEqual( 8, $wpdb->num_queries - $before );
@@ -236,6 +237,24 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '/id="perfdecay-email"[^>]*disabled/', $html );
 		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-weekly"[^>]*checked/', $html );
 		$this->assertDoesNotMatchRegularExpression( '/id="perfdecay-keep-data"[^>]*checked/', $html );
+	}
+
+	public function test_copy_diagnostics_is_on_every_tab_in_every_connection_state() {
+		$states = array( 'no key', 'key saved', 'connected' );
+		foreach ( $states as $state ) {
+			if ( 'key saved' === $state ) {
+				Credentials::store( Credentials::parse( TestKey::json() ) );
+			} elseif ( 'connected' === $state ) {
+				update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+			}
+			foreach ( array( 'losing', 'all', 'connection' ) as $tab ) {
+				$html = $this->render( array( 'tab' => $tab ) );
+				$this->assertStringContainsString( '<details id="perfdecay-diagnostics-box"><summary>Copy diagnostics</summary>', $html, "$state / $tab" );
+				$this->assertStringContainsString( '<label for="perfdecay-diagnostics">', $html );
+				$this->assertStringContainsString( '>' . esc_textarea( Status::diagnostics_text() ) . '</textarea>', $html, "$state / $tab" );
+				$this->assertMatchesRegularExpression( '/id="perfdecay-copy-diagnostics"[^>]* hidden>/', $html );
+			}
+		}
 	}
 
 	public function test_cleaned_network_shows_one_message_and_creates_no_table(): void {
