@@ -16,6 +16,7 @@ use Performant\ContentDecayAlerts\Google\Client;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Google\Property;
 use Performant\ContentDecayAlerts\Google\Token;
+use Performant\ContentDecayAlerts\Lifecycle;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Periods;
 use Performant\ContentDecayAlerts\Rule;
@@ -168,10 +169,7 @@ final class CheckJob {
 	 */
 	private static function dates( array $cursor ): array {
 		Pages::delete_staging();
-		$dir = trailingslashit( wp_upload_dir()['basedir'] ) . 'performant-content-decay-alerts/';
-		foreach ( (array) glob( $dir . 'import-*.csv' ) as $file ) {
-			wp_delete_file( (string) $file );
-		}
+		Lifecycle::clear_imports();
 
 		$cursor['requests'] = (int) ( $cursor['requests'] ?? 0 );
 		$answer             = self::client()->dates( self::now() );

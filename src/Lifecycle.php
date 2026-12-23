@@ -22,6 +22,11 @@ final class Lifecycle {
 	public const CRON_HOOK = 'perfdecay_weekly_check';
 
 	/**
+	 * The plugin's folder inside the uploads folder (SPEC §8 F6, §13).
+	 */
+	public const FOLDER = 'performant-content-decay-alerts';
+
+	/**
 	 * Network option set by `wp performant-decay cleanup --network` (SPEC §14).
 	 */
 	public const CLEANED_OPTION = 'perfdecay_cleaned';
@@ -228,6 +233,7 @@ final class Lifecycle {
 		global $wpdb;
 		wp_unschedule_hook( self::CRON_HOOK );
 		Jobs::stop_all();
+		self::clear_imports();
 		if ( self::table_exists() ) {
 			$suppressed = $wpdb->suppress_errors( true );
 			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE gen = 1', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -295,11 +301,96 @@ final class Lifecycle {
 	}
 
 	/**
+	 * The plugin's uploads folder, made with its guard files on first use. Each call makes sure
+	 * index.php and .htaccess exist: the random file names protect the imports where .htaccess is ignored.
+	 *
+	 * @return string|\WP_Error The folder's path with a trailing slash.
+	 */
+	public static function uploads_dir() {
+		$dir = self::folder();
+		if ( ! wp_mkdir_p( $dir ) ) {
+			return self::folder_error( $dir );
+		}
+		$guards = array(
+			'index.php' => "<?php // Silence is golden.\n",
+			'.htaccess' => "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n",
+		);
+		foreach ( $guards as $name => $content ) {
+			if ( ! file_exists( $dir . $name ) && false === file_put_contents( $dir . $name, $content ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+				return self::folder_error( $dir );
+			}
+		}
+		return $dir;
+	}
+
+	/**
+	 * Keep a copy of an import under a random name in the folder.
+	 *
+	 * @param string $source Path of the file to keep.
+	 * @param bool   $move   Delete the source once the copy is made (an upload).
+	 * @return string|\WP_Error The stored file's path.
+	 */
+	public static function store_import( string $source, bool $move ) {
+		$dir = self::uploads_dir();
+		if ( is_wp_error( $dir ) ) {
+			return $dir;
+		}
+		$target = $dir . 'import-' . wp_generate_password( 24, false ) . '.csv';
+		if ( ! copy( $source, $target ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_copy
+			if ( file_exists( $target ) ) {
+				wp_delete_file( $target );
+			}
+			return self::folder_error( $dir );
+		}
+		if ( $move ) {
+			wp_delete_file( $source );
+		}
+		return $target;
+	}
+
+	/**
+	 * Delete the imports in the folder except $keep (a file name or path); returns how many were deleted.
+	 *
+	 * @param string $keep The import to keep, if any.
+	 */
+	public static function clear_imports( string $keep = '' ): int {
+		$keep  = basename( $keep );
+		$count = 0;
+		foreach ( (array) glob( self::folder() . 'import-*.csv' ) as $file ) {
+			if ( basename( (string) $file ) !== $keep ) {
+				wp_delete_file( (string) $file );
+				++$count;
+			}
+		}
+		return $count;
+	}
+
+	/**
+	 * The folder's path with a trailing slash.
+	 */
+	private static function folder(): string {
+		return trailingslashit( wp_upload_dir( null, false )['basedir'] ) . self::FOLDER . '/';
+	}
+
+	/**
+	 * The error for a folder that can't be written.
+	 *
+	 * @param string $dir The folder.
+	 */
+	private static function folder_error( string $dir ): \WP_Error {
+		return new \WP_Error(
+			'perfdecay_upload_dir',
+			/* translators: %s: the uploads folder's path. */
+			sprintf( __( "The plugin's uploads folder could not be created: %s", 'performant-content-decay-alerts' ), $dir ),
+			array( 'status' => 500 )
+		);
+	}
+
+	/**
 	 * Delete the uploads folder and its files, if there is one.
 	 */
 	private static function remove_folder(): void {
-		$uploads = wp_upload_dir( null, false );
-		$folder  = $uploads['basedir'] . '/performant-content-decay-alerts';
+		$folder = untrailingslashit( self::folder() );
 		if ( ! is_dir( $folder ) ) {
 			return;
 		}

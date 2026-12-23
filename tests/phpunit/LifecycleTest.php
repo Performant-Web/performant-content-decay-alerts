@@ -22,11 +22,13 @@ class LifecycleTest extends WP_UnitTestCase {
 		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
 		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		$this->drop();
+		$this->clear_folder();
 		delete_option( Lifecycle::VERSION_OPTION );
 	}
 
 	public function tear_down() {
 		$this->drop();
+		$this->clear_folder();
 		parent::tear_down();
 	}
 
@@ -201,5 +203,97 @@ class LifecycleTest extends WP_UnitTestCase {
 		update_option( 'perfdecay_weekly', 1, false );
 		Lifecycle::activate();
 		$this->assertNotFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+	}
+
+	private function folder(): string {
+		return trailingslashit( wp_upload_dir( null, false )['basedir'] ) . 'performant-content-decay-alerts/';
+	}
+
+	private function clear_folder(): void {
+		$folder = $this->folder();
+		foreach ( array_merge( (array) glob( $folder . '*' ), array( $folder . '.htaccess' ) ) as $file ) {
+			if ( is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+		if ( is_dir( $folder ) ) {
+			rmdir( $folder ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		}
+	}
+
+	private function source_csv(): string {
+		$source = wp_tempnam( 'source.csv' );
+		file_put_contents( $source, "url,clicks\nhttps://example.org/a,1\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		return $source;
+	}
+
+	public function test_uploads_dir_creates_the_folder_with_index_and_both_deny_forms() {
+		$dir = Lifecycle::uploads_dir();
+		$this->assertSame( $this->folder(), $dir );
+		$this->assertDirectoryExists( $dir );
+		$this->assertSame( "<?php // Silence is golden.\n", file_get_contents( $dir . 'index.php' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$htaccess = file_get_contents( $dir . '.htaccess' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertStringContainsString( 'Require all denied', $htaccess );
+		$this->assertStringContainsString( 'Deny from all', $htaccess );
+	}
+
+	public function test_a_second_uploads_dir_call_rewrites_nothing_and_restores_index() {
+		$dir = Lifecycle::uploads_dir();
+		touch( $dir . '.htaccess', time() - 100 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		$before = filemtime( $dir . '.htaccess' );
+		wp_delete_file( $dir . 'index.php' );
+
+		$this->assertSame( $dir, Lifecycle::uploads_dir() );
+
+		$this->assertFileExists( $dir . 'index.php' );
+		$this->assertSame( $before, filemtime( $dir . '.htaccess' ) );
+	}
+
+	public function test_store_import_copies_under_a_random_name_and_keeps_the_source() {
+		$source = $this->source_csv();
+		$path   = Lifecycle::store_import( $source, false );
+
+		$this->assertMatchesRegularExpression( '/import-[A-Za-z0-9]{24}\.csv$/', $path );
+		$this->assertSame( $this->folder(), dirname( $path ) . '/' );
+		$this->assertSame( file_get_contents( $source ), file_get_contents( $path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertFileExists( $source );
+		wp_delete_file( $source );
+	}
+
+	public function test_store_import_with_move_takes_the_source_away() {
+		$source = $this->source_csv();
+		$path   = Lifecycle::store_import( $source, true );
+
+		$this->assertFileExists( $path );
+		$this->assertFileDoesNotExist( $source );
+	}
+
+	public function test_clear_imports_keeps_its_own_file_and_the_guards() {
+		$dir = Lifecycle::uploads_dir();
+		$one = $dir . 'import-AAAAAAAAAAAAAAAAAAAAAAAA.csv';
+		foreach ( array( $one, $dir . 'import-BBBBBBBBBBBBBBBBBBBBBBBB.csv', $dir . 'import-CCCCCCCCCCCCCCCCCCCCCCCC.csv' ) as $file ) {
+			file_put_contents( $file, 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+
+		$this->assertSame( 2, Lifecycle::clear_imports( $one ) );
+
+		$this->assertFileExists( $one );
+		$this->assertFileDoesNotExist( $dir . 'import-BBBBBBBBBBBBBBBBBBBBBBBB.csv' );
+		$this->assertFileExists( $dir . 'index.php' );
+		$this->assertFileExists( $dir . '.htaccess' );
+	}
+
+	public function test_clear_imports_without_a_folder_creates_none() {
+		$this->assertSame( 0, Lifecycle::clear_imports() );
+		$this->assertDirectoryDoesNotExist( $this->folder() );
+	}
+
+	public function test_deactivate_leaves_no_import_file() {
+		Lifecycle::install();
+		file_put_contents( Lifecycle::uploads_dir() . 'import-DDDDDDDDDDDDDDDDDDDDDDDD.csv', 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		Lifecycle::deactivate();
+
+		$this->assertSame( array(), glob( $this->folder() . 'import-*.csv' ) );
 	}
 }
