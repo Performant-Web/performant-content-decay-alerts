@@ -205,6 +205,41 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertNotFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
 	}
 
+	public function test_privacy_text_names_google_and_is_suggested_on_admin_init_without_a_request() {
+		require_once ABSPATH . 'wp-admin/includes/screen.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-privacy-policy-content.php';
+		set_current_screen( 'dashboard' ); // Core accepts the suggested text only in wp-admin.
+		// WP_UnitTestCase restores hooks after each test, so core's own admin_init checks can go for this one.
+		remove_all_actions( 'admin_init' );
+
+		$urls    = array();
+		$capture = function ( $pre, $args, $url ) use ( &$urls ) {
+			$urls[] = (string) $url;
+			return new \WP_Error( 'blocked', 'No outbound request in tests.' );
+		};
+		add_filter( 'pre_http_request', $capture, 10, 3 );
+
+		Lifecycle::register();
+		do_action( 'admin_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+		remove_filter( 'pre_http_request', $capture, 10 );
+
+		$ours = array();
+		foreach ( \WP_Privacy_Policy_Content::get_suggested_policy_text() as $entry ) {
+			if ( 'Performant Content Decay Alerts' === $entry['plugin_name'] ) {
+				$ours[] = $entry['policy_text'];
+			}
+		}
+		set_current_screen( 'front' );
+
+		$this->assertCount( 1, $ours );
+		$this->assertStringContainsString( 'This site uses Performant Content Decay Alerts to list its pages that are losing clicks in Google Search.', $ours[0] );
+		$this->assertStringContainsString( 'oauth2.googleapis.com', $ours[0] );
+		$this->assertStringContainsString( 'www.googleapis.com', $ours[0] );
+		$this->assertStringContainsString( 'https://policies.google.com/privacy', $ours[0] );
+		$this->assertStringContainsString( 'Nothing about visitors is sent or stored', $ours[0] );
+		$this->assertSame( array(), $urls );
+	}
+
 	private function folder(): string {
 		return trailingslashit( wp_upload_dir( null, false )['basedir'] ) . 'performant-content-decay-alerts/';
 	}

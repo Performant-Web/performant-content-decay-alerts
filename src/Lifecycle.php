@@ -63,6 +63,22 @@ final class Lifecycle {
 	public static function register(): void {
 		add_action( 'wp_initialize_site', array( self::class, 'on_new_site' ), 20 );
 		add_action( 'wp_uninitialize_site', array( self::class, 'on_deleted_site' ) );
+		add_action( 'admin_init', array( self::class, 'privacy_text' ) );
+	}
+
+	/**
+	 * Suggest the privacy-policy text for the site's own policy page. Core only accepts it on admin_init (SPEC §13).
+	 */
+	public static function privacy_text(): void {
+		if ( ! function_exists( 'wp_add_privacy_policy_content' ) ) {
+			return;
+		}
+		$paragraphs = array(
+			__( 'This site uses Performant Content Decay Alerts to list its pages that are losing clicks in Google Search.', 'performant-content-decay-alerts' ),
+			__( "If the site's administrators connect it to Google Search Console, the plugin asks Google (oauth2.googleapis.com and www.googleapis.com) for the clicks, impressions and average position of this site's own pages, and keeps those totals on this site. Nothing about visitors is sent or stored: no search queries, IP addresses, cookies or personal data. Google's privacy policy: https://policies.google.com/privacy", 'performant-content-decay-alerts' ),
+			__( "If its weekly email is switched on, the plugin sends page addresses and counts to the site's administration email address through this site's own mail.", 'performant-content-decay-alerts' ),
+		);
+		wp_add_privacy_policy_content( 'Performant Content Decay Alerts', wp_kses_post( wpautop( implode( "\n\n", $paragraphs ) ) ) );
 	}
 
 	/**
