@@ -211,4 +211,59 @@ class CliTest extends WP_UnitTestCase {
 		global $wpdb;
 		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( Lifecycle::table() ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
+
+	public function test_cleanup_without_network_exits_2(): void {
+		$this->assertSame( 2, $this->run_cli( 'cleanup' ) );
+	}
+
+	public function test_cleanup_on_a_single_site_exits_2_and_deletes_nothing(): void {
+		if ( is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+		update_option( 'perfdecay_google_key', 'k' );
+		$this->assertSame( 2, $this->run_cli( 'cleanup', array( 'network' => true ) ) );
+		$this->assertSame( 'k', get_option( 'perfdecay_google_key' ) );
+		$this->assertFalse( Lifecycle::cleaned() );
+	}
+
+	/**
+	 * Three sites, one keeping its data: the rest lose theirs.
+	 *
+	 * @group ms-required
+	 */
+	public function test_cleanup_network_removes_data_but_keeps_what_a_site_keeps(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		global $wpdb;
+		$ids = array( self::factory()->blog->create(), self::factory()->blog->create(), self::factory()->blog->create() );
+		foreach ( $ids as $n => $id ) {
+			switch_to_blog( $id );
+			Lifecycle::install();
+			update_option( 'perfdecay_google_key', 'secret' );
+			update_option( 'perfdecay_keep_data', 1 === $n ? 1 : 0 );
+			update_option( 'perfdecay_report', array( 'day' => '2026-12-19' ) );
+			wp_schedule_event( time() + 3600, 'weekly', Lifecycle::CRON_HOOK );
+			restore_current_blog();
+		}
+
+		$this->assertSame( 0, $this->run_cli( 'cleanup', array( 'network' => true ) ) );
+		$this->assertTrue( Lifecycle::cleaned() );
+		$this->assertStringContainsString( '(1 kept', WP_CLI::$said[0][1] );
+
+		foreach ( $ids as $n => $id ) {
+			switch_to_blog( $id );
+			$this->assertFalse( get_option( 'perfdecay_google_key' ) );
+			$this->assertFalse( wp_next_scheduled( Lifecycle::CRON_HOOK ) );
+			$table  = $wpdb->prefix . 'perfdecay_pages';
+			$exists = $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$this->assertSame( 1 === $n, $exists );
+			$this->assertSame( 1 === $n, (bool) get_option( 'perfdecay_report' ) );
+			restore_current_blog();
+		}
+
+		WP_CLI::reset();
+		$this->assertSame( 0, $this->run_cli( 'cleanup', array( 'network' => true ) ) );
+		delete_site_option( Lifecycle::CLEANED_OPTION );
+	}
 }

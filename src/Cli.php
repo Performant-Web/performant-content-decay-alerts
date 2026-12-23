@@ -86,6 +86,58 @@ final class Cli {
 	}
 
 	/**
+	 * Remove the plugin's data from every site of a network, 100 sites at a time (SPEC §14).
+	 *
+	 * Does for each site what uninstall does, honouring that site's "Keep data", then sets the network option that stops the plugin creating anything.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --network
+	 * : Required. Removes the data from every site of the network.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-decay cleanup --network
+	 *
+	 * @param array<int,string>   $args       Positional arguments (none).
+	 * @param array<string,mixed> $assoc_args Flags.
+	 */
+	public function cleanup( $args = array(), $assoc_args = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( ! is_multisite() ) {
+			$this->usage_error( __( 'This command is for multisite networks. On a single site, delete the plugin from the Plugins screen.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		if ( empty( $assoc_args['network'] ) ) {
+			$this->usage_error( __( "Add --network: this command removes the plugin's data from every site of the network.", 'performant-content-decay-alerts' ) );
+			return;
+		}
+		$bar  = \WP_CLI\Utils\make_progress_bar( __( 'Removing', 'performant-content-decay-alerts' ), (int) get_sites( array( 'count' => true ) ) );
+		$done = 0;
+		$kept = 0;
+		Lifecycle::each_site(
+			static function () use ( $bar, &$done, &$kept ): void {
+				if ( get_option( 'perfdecay_keep_data' ) ) {
+					++$kept;
+				}
+				Lifecycle::deactivate_site();
+				Lifecycle::uninstall();
+				++$done;
+				$bar->tick();
+			}
+		);
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		$bar->finish();
+		\WP_CLI::success(
+			sprintf(
+				/* translators: 1: number of sites, 2: number of sites that kept their data. */
+				__( "Removed the plugin's data from %1\$d sites (%2\$d kept their data, as chosen on their screens). Delete the plugin now.", 'performant-content-decay-alerts' ),
+				$done,
+				$kept
+			)
+		);
+	}
+
+	/**
 	 * Register the command.
 	 */
 	public static function register(): void {
