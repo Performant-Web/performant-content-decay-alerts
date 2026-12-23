@@ -26,6 +26,11 @@ class LifecycleMultisiteTest extends WP_UnitTestCase {
 		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 	}
 
+	public function tear_down() {
+		delete_site_option( Lifecycle::CLEANED_OPTION );
+		parent::tear_down();
+	}
+
 	private function exists( int $blog_id ): bool {
 		global $wpdb;
 		$table = $wpdb->get_blog_prefix( $blog_id ) . 'perfdecay_pages';
@@ -61,5 +66,46 @@ class LifecycleMultisiteTest extends WP_UnitTestCase {
 		foreach ( get_sites( array( 'fields' => 'ids' ) ) as $site_id ) {
 			$this->assertFalse( $this->exists( (int) $site_id ) );
 		}
+	}
+
+	public function test_cleaned_network_creates_no_table_for_new_or_existing_sites() {
+		// A filter, not a stored option: creating a site runs DDL, which commits the test's transaction and would leave the option behind for later tests.
+		add_filter( 'pre_site_option_' . Lifecycle::CLEANED_OPTION, '__return_true' );
+		$id = self::factory()->blog->create();
+		$this->assertFalse( $this->exists( $id ) );
+
+		switch_to_blog( $id );
+		delete_option( Lifecycle::VERSION_OPTION );
+		$this->assertSame( '', Lifecycle::ensure() );
+		restore_current_blog();
+		$this->assertFalse( $this->exists( $id ) );
+	}
+
+	public function test_activation_clears_the_cleaned_option() {
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		Lifecycle::activate( true );
+		$this->assertFalse( Lifecycle::cleaned() );
+	}
+
+	private function run_uninstall_file(): void {
+		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+			define( 'WP_UNINSTALL_PLUGIN', 'performant-content-decay-alerts/performant-content-decay-alerts.php' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound
+		}
+		require dirname( __DIR__, 2 ) . '/uninstall.php';
+	}
+
+	public function test_uninstall_skips_the_walk_when_cleaned_and_deletes_the_option() {
+		$id = self::factory()->blog->create();
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		$this->run_uninstall_file();
+		$this->assertTrue( $this->exists( $id ), 'the walk ran' );
+		$this->assertFalse( Lifecycle::cleaned() );
+	}
+
+	public function test_uninstall_walks_when_not_cleaned() {
+		$id = self::factory()->blog->create();
+		$this->run_uninstall_file();
+		$this->assertFalse( $this->exists( $id ) );
+		$this->assertFalse( Lifecycle::cleaned() );
 	}
 }

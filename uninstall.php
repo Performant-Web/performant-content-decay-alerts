@@ -22,7 +22,11 @@ require_once __DIR__ . '/src/Autoloader.php';
 Performant\ContentDecayAlerts\Autoloader::register( __DIR__ . '/src' );
 
 if ( is_multisite() ) {
-	Performant\ContentDecayAlerts\Lifecycle::each_site( array( Performant\ContentDecayAlerts\Lifecycle::class, 'uninstall' ) );
+	// A network cleanup already did the walk (SPEC §14).
+	if ( ! Performant\ContentDecayAlerts\Lifecycle::cleaned() ) {
+		Performant\ContentDecayAlerts\Lifecycle::each_site( array( Performant\ContentDecayAlerts\Lifecycle::class, 'uninstall' ) );
+	}
+	delete_site_option( Performant\ContentDecayAlerts\Lifecycle::CLEANED_OPTION );
 } else {
 	Performant\ContentDecayAlerts\Lifecycle::uninstall();
 }
