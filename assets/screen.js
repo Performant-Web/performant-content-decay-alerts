@@ -183,6 +183,40 @@
 	ignoring();
 	switches();
 
+	var i18n = window.wp.i18n;
+	var copy = $( 'perfdecay-copy-diagnostics' );
+	if ( copy ) {
+		copy.hidden = false;
+		copy.addEventListener( 'click', function () {
+			var area = $( 'perfdecay-diagnostics' );
+			var note = $( 'perfdecay-copy-status' );
+			var done = function ( ok ) {
+				note.textContent = ok ? i18n.__( 'Copied.', 'performant-content-decay-alerts' ) : i18n.__( 'Select the text and copy it.', 'performant-content-decay-alerts' );
+				window.setTimeout( function () {
+					note.textContent = '';
+				}, 3000 );
+			};
+			area.focus();
+			area.select();
+			var fallback = function () {
+				var ok = false;
+				try {
+					ok = document.execCommand( 'copy' );
+				} catch ( e ) {
+					ok = false;
+				}
+				done( ok );
+			};
+			if ( navigator.clipboard && navigator.clipboard.writeText ) {
+				navigator.clipboard.writeText( area.value ).then( function () {
+					done( true );
+				}, fallback );
+			} else {
+				fallback();
+			}
+		} );
+	}
+
 	if ( ! root ) {
 		return;
 	}

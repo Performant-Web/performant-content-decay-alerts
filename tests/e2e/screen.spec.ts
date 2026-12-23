@@ -25,5 +25,12 @@ test.describe( 'Content Decay screen', () => {
 		await page.getByLabel( 'Search URLs' ).fill( 'guide' );
 		await page.getByRole( 'button', { name: 'Search URLs' } ).click();
 		await expect( page.locator( 'table.wp-list-table tbody tr' ) ).toHaveCount( 2 );
+
+		await page.context().grantPermissions( [ 'clipboard-read', 'clipboard-write' ] );
+		await page.getByText( 'Copy diagnostics', { exact: true } ).click();
+		await page.getByRole( 'button', { name: 'Copy to clipboard' } ).click();
+		await expect( page.getByRole( 'status' ).filter( { hasText: 'Copied.' } ) ).toBeVisible();
+		const copied = await page.evaluate( () => navigator.clipboard.readText() );
+		expect( copied ).toBe( await page.locator( '#perfdecay-diagnostics' ).inputValue() );
 	} );
 } );

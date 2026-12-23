@@ -231,7 +231,21 @@ final class Screen {
 	private static function footer(): void {
 		echo '<div id="perfdecay-footer" class="perfdecay-footer"><div id="perfdecay-footer-notice" role="alert"></div>';
 		echo '<p><label><input type="checkbox" id="perfdecay-keep-data" data-field="keep_data"' . checked( (bool) get_option( 'perfdecay_keep_data' ), true, false ) . ' /> ' . esc_html__( 'Keep data when the plugin is deleted', 'performant-content-decay-alerts' ) . '</label><br />';
-		echo '<span class="description">' . esc_html__( 'The Google key is always deleted.', 'performant-content-decay-alerts' ) . '</span></p></div>';
+		echo '<span class="description">' . esc_html__( 'The Google key is always deleted.', 'performant-content-decay-alerts' ) . '</span></p>';
+		self::diagnostics_box();
+		echo '</div>';
+	}
+
+	/**
+	 * Copy diagnostics (CORE C8): works without JavaScript, the script only adds the button.
+	 */
+	private static function diagnostics_box(): void {
+		echo '<details id="perfdecay-diagnostics-box"><summary>' . esc_html__( 'Copy diagnostics', 'performant-content-decay-alerts' ) . '</summary>';
+		echo '<p>' . esc_html__( 'Paste this into a support request. It holds no key, email address or page address.', 'performant-content-decay-alerts' ) . '</p>';
+		echo '<p><label for="perfdecay-diagnostics">' . esc_html__( 'Diagnostics', 'performant-content-decay-alerts' ) . '</label><br />';
+		echo '<textarea id="perfdecay-diagnostics" class="large-text code" rows="12" readonly>' . esc_textarea( Status::diagnostics_text() ) . '</textarea></p>';
+		echo '<p><button type="button" class="button" id="perfdecay-copy-diagnostics" hidden>' . esc_html__( 'Copy to clipboard', 'performant-content-decay-alerts' ) . '</button> ';
+		echo '<span id="perfdecay-copy-status" role="status"></span></p></details>';
 	}
 
 	/**
