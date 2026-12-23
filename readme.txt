@@ -13,6 +13,12 @@ See which pages are losing clicks in Google Search, and which to refresh first. 
 
 Performant Content Decay Alerts is in development and not yet released.
 
+== Frequently Asked Questions ==
+
+= Deleting the plugin from a large network =
+
+On a network with many sites, run `wp performant-decay cleanup --network` first, then delete the plugin.
+
 == External services ==
 
 The plugin contacts Google only when you save a Google service-account key, press Retry, pick a property, press Check now or run `wp performant-decay check`, or when a weekly check you have switched on runs. Activating the plugin makes no request. Nothing is ever sent to us.
