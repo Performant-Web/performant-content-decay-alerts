@@ -25,7 +25,7 @@ function runBatches(): void {
 
 test.describe( 'Check now', () => {
 	test.afterAll( () => {
-		testsCli( 'rm -f wp-content/mu-plugins/perfdecay-lab.php wp-content/perfdecay-lab.jsonl; wp option delete perfdecay_lab_sites perfdecay_google_key perfdecay_google_property perfdecay_job; wp eval "\\Performant\\ContentDecayAlerts\\Core\\Jobs::stop_all();"' );
+		testsCli( 'rm -f wp-content/mu-plugins/perfdecay-lab.php wp-content/perfdecay-lab.jsonl; wp option delete perfdecay_lab_sites perfdecay_google_key perfdecay_google_property perfdecay_job perfdecay_job_cancel perfdecay_job_lock; wp eval "\\Performant\\ContentDecayAlerts\\Core\\Jobs::stop_all();"' );
 	} );
 
 	test( 'checks, lists the losing pages, ignores and stops ignoring', async ( { page } ) => {
@@ -59,5 +59,19 @@ test.describe( 'Check now', () => {
 		await page.goto( SCREEN );
 		await expect( rows.filter( { hasText: '/gone/' } ) ).toContainText( 'Losing clicks' );
 		expect( labRequests() - before ).toBe( 4 );
+
+		// Cancel: a second check, one batch, then Cancel. The previous report's rows stay.
+		await page.getByRole( 'button', { name: 'Check now' } ).click();
+		await expect( page.locator( '#perfdecay-progress' ) ).toBeVisible();
+		testsCli( BATCH );
+		await page.reload();
+		await page.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( page.locator( '#perfdecay-progress' ).filter( { hasText: 'Cancelling' } ).or( page.getByRole( 'button', { name: 'Check now' } ) ) ).toBeVisible();
+		runBatches();
+		await page.goto( SCREEN );
+		await expect( rows ).toHaveCount( 4 );
+		for ( const [ i, path ] of [ '/gone/', '/guide-a/', '/guide-b/', '/new-post/' ].entries() ) {
+			await expect( rows.nth( i ) ).toContainText( path );
+		}
 	} );
 } );
