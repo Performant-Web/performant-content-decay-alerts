@@ -158,6 +158,27 @@ class PagesQueryTest extends WP_UnitTestCase {
 		$this->assertSame( 'slow', $this->row( '/guide-b/' )['status'] );
 	}
 
+	public function test_to_notify_orders_ties_by_impressions_then_id(): void {
+		global $wpdb;
+		$table = Lifecycle::table();
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET lost = 58 WHERE url = %s', $table, home_url( '/guide-a/' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		// guide-a and guide-b tie on lost; guide-b has more impressions (2450 against 1500), so it comes first.
+		$this->assertSame( array( '/gone/', '/guide-b/', '/guide-a/', '/new-post/' ), $this->paths( array( 'rows' => Pages::to_notify() ) ) );
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET cur_impr = 2450 WHERE url = %s', $table, home_url( '/guide-a/' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		// Equal lost and equal impressions: the lower id (guide-a was seeded first) comes first.
+		$this->assertSame( array( '/gone/', '/guide-a/', '/guide-b/', '/new-post/' ), $this->paths( array( 'rows' => Pages::to_notify() ) ) );
+	}
+
+	public function test_to_notify_leaves_out_notified_ignored_and_dip_rows(): void {
+		global $wpdb;
+		$table = Lifecycle::table();
+		// The dip row has the most lost of all, so only its status keeps it out.
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET lost = 99 WHERE url = %s', $table, home_url( '/seasonal/' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET notified = 1 WHERE url = %s', $table, home_url( '/guide-b/' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertTrue( Pages::set_ignored( array( $this->id( '/gone/' ) ), true, '2026-12-25' ) );
+		$this->assertSame( array( '/guide-a/', '/new-post/' ), $this->paths( array( 'rows' => Pages::to_notify() ) ) );
+	}
+
 	public function test_paging_runs_two_queries(): void {
 		global $wpdb;
 		perfdecay_test_empty_table();
