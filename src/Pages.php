@@ -237,6 +237,7 @@ final class Pages {
 		$committed = false !== $wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->suppress_errors( $suppressed );
 		if ( ! $committed ) {
+			$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			return false;
 		}
 		update_option( self::REPORT_OPTION, wp_json_encode( $report ), false );

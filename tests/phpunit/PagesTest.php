@@ -144,10 +144,13 @@ class PagesTest extends WP_UnitTestCase {
 			}
 		);
 
-		$wpdb->queries = array();
+		if ( defined( 'SAVEQUERIES' ) && ! SAVEQUERIES ) {
+			$this->markTestSkipped( 'SAVEQUERIES is off in this run' );
+		}
 		if ( ! defined( 'SAVEQUERIES' ) ) {
 			define( 'SAVEQUERIES', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound
 		}
+		$wpdb->queries = array();
 		$this->assertTrue( Pages::swap( array( 'source' => 'google' ) ) );
 
 		$live = $this->all( 0 );
@@ -163,9 +166,48 @@ class PagesTest extends WP_UnitTestCase {
 		$sql   = array_map( static fn( $q ) => $q[0], $wpdb->queries );
 		$start = array_search( 'START TRANSACTION', $sql, true );
 		$end   = array_search( 'COMMIT', $sql, true );
-		if ( false !== $start ) {
-			$this->assertSame( 3, $end - $start - 1 );
-		}
+		$this->assertNotFalse( $start );
+		$this->assertNotFalse( $end );
+		$this->assertSame( 3, $end - $start - 1 );
+	}
+
+	public function test_save_judged_keeps_percent_signs_in_urls_through_swap() {
+		$url = 'https://e.com/a%20b?discount=100%&q=%s';
+		Pages::stage( 'current', array( $this->row( $url, 10 ) ) );
+		$row           = Pages::staging_batch( 0 )[0];
+		$row['status'] = 'ok';
+		$row['lost']   = 0;
+		Pages::save_judged( array( $row ) );
+		$this->assertSame( $url, $this->all( 1 )[0]['url'] );
+
+		$this->assertTrue( Pages::swap( array() ) );
+		$live = $this->all( 0 );
+		$this->assertCount( 1, $live );
+		$this->assertSame( $url, $live[0]['url'] );
+		$this->assertSame( md5( $url ), $live[0]['url_hash'] );
+	}
+
+	public function test_commit_failure_rolls_back_and_changes_nothing() {
+		$this->insert_live( 'https://e.com/a', 0 );
+		Pages::stage( 'current', array( $this->row( 'https://e.com/c' ) ) );
+		update_option( Pages::REPORT_OPTION, '{"old":1}', false );
+		$fired = 0;
+		add_action(
+			'perfdecay_report_ready',
+			static function () use ( &$fired ) {
+				++$fired;
+			}
+		);
+		$break  = static fn( $q ) => 'COMMIT' === $q ? 'COMMIT ROLLBACK_TEST_BROKEN' : $q;
+		add_filter( 'query', $break );
+		$result = Pages::swap( array( 'source' => 'google' ) );
+		remove_filter( 'query', $break );
+
+		$this->assertFalse( $result );
+		$this->assertSame( array( 'https://e.com/a' ), array_column( $this->all( 0 ), 'url' ) );
+		$this->assertCount( 1, $this->all( 1 ) );
+		$this->assertSame( array( 'old' => 1 ), Pages::report() );
+		$this->assertSame( 0, $fired );
 	}
 
 	public function test_failed_swap_changes_nothing() {
