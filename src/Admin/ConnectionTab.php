@@ -7,6 +7,7 @@
 
 namespace Performant\ContentDecayAlerts\Admin;
 
+use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Status;
 
@@ -21,7 +22,7 @@ final class ConnectionTab {
 	 */
 	public static function render(): void {
 		$connection = Status::connection();
-		echo '<div id="perfdecay-connection" class="perfdecay-connection" data-confirm="' . esc_attr__( 'Disconnect Google? The key is deleted from this site; the report stays.', 'performant-content-decay-alerts' ) . '" data-too-large="' . esc_attr__( 'This file is larger than 16 KB.', 'performant-content-decay-alerts' ) . '" data-max-bytes="' . esc_attr( (string) Credentials::MAX_BYTES ) . '">';
+		echo '<div id="perfdecay-connection" class="perfdecay-connection" data-confirm="' . esc_attr__( 'Disconnect Google? The key is deleted from this site; the report stays.', 'performant-content-decay-alerts' ) . '" data-too-large="' . esc_attr__( 'This file is larger than 16 KB.', 'performant-content-decay-alerts' ) . '" data-max-bytes="' . esc_attr( (string) Credentials::MAX_BYTES ) . '" data-import-too-large="' . esc_attr__( 'This file is larger than 2 MB.', 'performant-content-decay-alerts' ) . '">';
 		echo '<div id="perfdecay-notice" role="alert"></div>';
 		if ( 'connected' === $connection ) {
 			self::connected();
@@ -32,6 +33,9 @@ final class ConnectionTab {
 		} else {
 			self::steps();
 			self::key_form();
+		}
+		if ( 'none' === $connection && ! Jobs::status() ) {
+			self::import_form();
 		}
 		echo '</div>';
 	}
@@ -106,5 +110,28 @@ final class ConnectionTab {
 		echo '<p><label for="perfdecay-file">' . esc_html__( 'Or choose the file', 'performant-content-decay-alerts' ) . '</label> ';
 		echo '<input type="file" id="perfdecay-file" accept=".json,application/json" /></p>';
 		echo '<p><button type="button" class="button button-primary" id="perfdecay-save">' . esc_html__( 'Save key', 'performant-content-decay-alerts' ) . '</button></p>';
+	}
+
+	/**
+	 * The export upload (SPEC §8 F6), offered in the no-key state only.
+	 */
+	private static function import_form(): void {
+		$steps = array(
+			__( 'In Search Console, open Performance → Search results.', 'performant-content-decay-alerts' ),
+			__( 'In the date filter choose Compare, pick two ranges, then Apply.', 'performant-content-decay-alerts' ),
+			__( 'Choose Export → Download CSV, unzip it and upload the Pages file here.', 'performant-content-decay-alerts' ),
+		);
+		echo '<div id="perfdecay-import"><h2>' . esc_html__( 'No Google key? Upload an export', 'performant-content-decay-alerts' ) . '</h2><ol>';
+		foreach ( $steps as $step ) {
+			echo '<li>' . esc_html( $step ) . '</li>';
+		}
+		echo '</ol>';
+		echo '<p><label for="perfdecay-import-file">' . esc_html__( 'Pages file (CSV, 2 MB at most)', 'performant-content-decay-alerts' ) . '</label> ';
+		echo '<input type="file" id="perfdecay-import-file" accept=".csv,text/csv" /></p>';
+		echo '<fieldset><legend>' . esc_html__( 'The newer range was compared with', 'performant-content-decay-alerts' ) . '</legend>';
+		echo '<label><input type="radio" name="perfdecay-compared" value="previous" required /> ' . esc_html__( 'the period just before', 'performant-content-decay-alerts' ) . '</label><br />';
+		echo '<label><input type="radio" name="perfdecay-compared" value="year" required /> ' . esc_html__( 'the same period a year earlier', 'performant-content-decay-alerts' ) . '</label></fieldset>';
+		echo '<p><button type="button" class="button button-primary" id="perfdecay-import-button">' . esc_html__( 'Upload and build the report', 'performant-content-decay-alerts' ) . '</button></p>';
+		echo '<p class="description">' . esc_html__( 'The file stays on this site and is deleted once the report is made. Nothing is sent anywhere.', 'performant-content-decay-alerts' ) . '</p></div>';
 	}
 }

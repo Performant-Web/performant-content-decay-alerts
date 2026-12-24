@@ -43,6 +43,10 @@ A page is listed only when, against the 28 days before, it had at least 10 click
 
 The plugin needs only read access to your Search Console data. A key you create in your own Google Cloud project, with the account added as a Restricted user of your property, gives that and nothing more: the plugin never asks to change anything. The key is stored on your site, is used only to sign the request for a token from Google, and is never shown or sent anywhere else.
 
+= Can I try it without a Google key? =
+
+Yes. In Search Console, open Performance, compare two date ranges, export the table and upload the Pages file on the Connection tab. It reads up to 1,000 pages, as Search Console exports them. The file stays on your site and is deleted once the report is made.
+
 = Does it send anything to you? =
 
 No. The plugin contacts Google only, and only when you press Check now, save a key or pick a property, or when a weekly check you have switched on runs. Nothing is sent to us. See External services.
@@ -95,5 +99,6 @@ WP-CLI (`wp performant-decay`):
 
 = 0.1.0 =
 * In development.
+* The Connection tab can build a report from an uploaded Search Console export, with no Google key.
 * Tools → Privacy offers suggested privacy-policy text that names Google Search Console and what the plugin keeps on your site.
 * Site Health → Info has a Performant Content Decay Alerts section: the report's source, date and counts, the weekly check and email settings, the last check's result and the log, never the Google key or any page address.
