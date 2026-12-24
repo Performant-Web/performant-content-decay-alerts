@@ -172,6 +172,9 @@ class CheckJobTest extends WP_UnitTestCase {
 		$this->assertSame( 10000, Pages::max_rows() );
 		add_filter( 'perfdecay_max_rows', static fn() => 499, 11 );
 		$this->assertSame( 10000, Pages::max_rows() );
+		remove_all_filters( 'perfdecay_max_rows' );
+		add_filter( 'perfdecay_max_rows', static fn() => 750 );
+		$this->assertSame( 750, Pages::max_rows() );
 	}
 
 	public function test_another_host_is_skipped_and_counted() {
@@ -211,11 +214,13 @@ class CheckJobTest extends WP_UnitTestCase {
 			'requests'   => 1,
 		);
 		$answers = array( 500, 0 );
-		$filter  = static function ( $pre, $args, $url ) use ( &$answers ) {
+		$sent    = array();
+		$filter  = static function ( $pre, $args, $url ) use ( &$answers, &$sent ) {
 			if ( false === strpos( $url, 'searchAnalytics' ) ) {
 				return $pre;
 			}
-			$rows = array();
+			$sent[] = json_decode( (string) $args['body'], true );
+			$rows   = array();
 			for ( $i = 0, $n = (int) array_shift( $answers ); $i < $n; $i++ ) {
 				$rows[] = array(
 					'keys'        => array( home_url( "/p$i/" ) ),
@@ -241,6 +246,9 @@ class CheckJobTest extends WP_UnitTestCase {
 		$this->assertSame( 'previous', $out['cursor']['period'] );
 		$this->assertFalse( $out['cursor']['cut']['current'] );
 		$this->assertSame( 500, $this->staged() );
+		$this->assertCount( 2, $sent );
+		$this->assertSame( array( 0, 500 ), array_column( $sent, 'startRow' ) );
+		$this->assertSame( array( 500, 500 ), array_column( $sent, 'rowLimit' ) );
 	}
 
 	public function test_not_connected_is_a_409_and_asks_nothing() {
