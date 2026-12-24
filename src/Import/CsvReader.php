@@ -113,6 +113,11 @@ class CsvReader {
 		if ( self::COLUMNS !== count( $header ) ) {
 			return self::not_export();
 		}
+		$after_header = (int) ftell( $handle );
+		if ( ! self::header_is_utf8( $handle ) ) {
+			return self::not_export();
+		}
+		fseek( $handle, $after_header );
 		$first = null;
 		$line  = fgets( $handle );
 		while ( false !== $line ) {
@@ -128,6 +133,19 @@ class CsvReader {
 			return self::not_export();
 		}
 		return true;
+	}
+
+	/**
+	 * The header line's raw bytes (after any BOM) must be UTF-8, like every other line. fgetcsv() would hide this.
+	 *
+	 * @param resource $handle Open file; its position is left changed, so callers seek back.
+	 */
+	private static function header_is_utf8( $handle ): bool {
+		fseek( $handle, 0 );
+		$start = ( self::BOM === fread( $handle, 3 ) ) ? 3 : 0;
+		fseek( $handle, $start );
+		$line = fgets( $handle );
+		return false !== $line && (bool) preg_match( '//u', $line );
 	}
 
 	/**

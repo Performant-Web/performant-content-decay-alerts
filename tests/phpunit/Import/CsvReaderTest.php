@@ -87,6 +87,13 @@ class CsvReaderTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_a_non_utf8_header_is_refused_even_when_the_data_is_utf8() {
+		// SPEC F6: the whole file must be UTF-8, the header included.
+		$header = "Top pages\xE9,Clicks,Clicks,Impressions,Impressions,CTR,CTR,Position,Position\n";
+		$data   = "http://example.org/a/,1,2,3,4,5%,6%,7,8\n";
+		$this->assert_refused( CsvReader::check( $this->temp( $header . $data ) ), 'perfdecay_not_export', $this->not_export_text() );
+	}
+
 	public function test_the_lab_exports_pass() {
 		$this->assertTrue( CsvReader::check( $this->temp( $this->fixture( 'export-previous.csv' ) ) ) );
 		$this->assertTrue( CsvReader::check( $this->temp( $this->fixture( 'export-year.csv' ) ) ) );
