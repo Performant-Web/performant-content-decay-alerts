@@ -178,7 +178,7 @@ class DecayLabTest extends WP_UnitTestCase {
 
 	public function test_other_requests_are_not_answered() {
 		DecayLab::start( 'basic' );
-				$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), self::URL ) );
+		$this->assertFalse( DecayLab::answer( false, array( 'method' => 'GET' ), self::URL ) );
 		$this->assertSame( array(), DecayLab::requests() );
 	}
 
