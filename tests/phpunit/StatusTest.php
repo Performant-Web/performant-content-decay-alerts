@@ -76,50 +76,85 @@ class StatusTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Set the condition of one line, and nothing else.
+	 * The condition of one line, as a fragment that show() merges with others. Lines 2 and 3 both
+	 * set the failure reason, so they can't hold at once; their pair has its own test.
 	 *
 	 * @param int $n The line, 1 to 8.
+	 * @return array{table:string,state:array<string,mixed>,report:?array<string,mixed>,weekly:bool}
 	 */
-	private function set_line( int $n ): string {
-		$table = '';
+	private function fragment( int $n ): array {
+		$f = array(
+			'table'  => '',
+			'state'  => array(),
+			'report' => null,
+			'weekly' => false,
+		);
 		switch ( $n ) {
 			case 1:
-				$table = 'Disk full';
+				$f['table'] = 'Disk full';
 				break;
 			case 2:
-				$this->state( array( 'failure' => array( 'reason' => 'access' ) ) );
+				$f['state'] = array( 'failure' => array( 'reason' => 'access' ) );
 				break;
 			case 3:
-				$this->state( array( 'failure' => array( 'reason' => 'quota' ) ) );
+				$f['state'] = array( 'failure' => array( 'reason' => 'quota' ) );
 				break;
 			case 4:
-				update_option( 'perfdecay_weekly', 1 );
-				$this->state( array( 'last_tried_at' => time() - 9 * DAY_IN_SECONDS ) );
+				$f['weekly'] = true;
+				$f['state']  = array( 'last_tried_at' => time() - 9 * DAY_IN_SECONDS );
 				break;
 			case 5:
-				$this->state( array( 'email_failed' => true ) );
+				$f['state'] = array( 'email_failed' => true );
 				break;
 			case 6:
-				$this->report( array( 'site_down' => 'previous' ) );
+				$f['report'] = array( 'site_down' => 'previous' );
 				break;
 			case 7:
-				$this->report( array( 'cut' => array( 'current' => true ) ) );
+				$f['report'] = array( 'cut' => array( 'current' => true ) );
 				break;
 			case 8:
-				$this->report();
+				$f['report'] = array();
 				break;
+		}
+		return $f;
+	}
+
+	/**
+	 * Write the merged fragments, each option once, so every condition is stored at the same time.
+	 *
+	 * @param array<string,mixed> ...$fragments Fragments from fragment().
+	 * @return string The table error to pass to Status::header().
+	 */
+	private function show( array ...$fragments ): string {
+		$table  = '';
+		$state  = array();
+		$report = null;
+		$weekly = false;
+		foreach ( $fragments as $f ) {
+			$table  = '' !== $f['table'] ? $f['table'] : $table;
+			$state  = array_merge( $state, $f['state'] );
+			$report = null !== $f['report'] ? array_merge( (array) $report, $f['report'] ) : $report;
+			$weekly = $weekly || $f['weekly'];
+		}
+		if ( $weekly ) {
+			update_option( 'perfdecay_weekly', 1 );
+		}
+		if ( $state ) {
+			$this->state( $state );
+		}
+		if ( null !== $report ) {
+			$this->report( $report );
 		}
 		return $table;
 	}
 
-	private function colour( int $n ): string {
-		$map = array( 1 => 'red', 2 => 'red', 3 => 'amber', 4 => 'amber', 5 => 'amber', 6 => 'amber', 7 => 'amber', 8 => 'green', 9 => 'grey' );
-		return $map[ $n ];
-	}
-
-	public function test_each_line_alone(): void {
-		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
-		$expect = array(
+	/**
+	 * The text each line shows, by line number.
+	 *
+	 * @return array<int,string>
+	 */
+	private function expectations(): array {
+		return array(
 			1 => 'The plugin\'s table could not be created: Disk full',
 			2 => 'The key no longer has access to this property',
 			3 => 'Google\'s limit for this property is used up for now.',
@@ -129,9 +164,19 @@ class StatusTest extends WP_UnitTestCase {
 			7 => 'This site has more pages with search data than are read (10,000 per period)',
 			8 => 'Report of',
 		);
+	}
+
+	private function colour( int $n ): string {
+		$map = array( 1 => 'red', 2 => 'red', 3 => 'amber', 4 => 'amber', 5 => 'amber', 6 => 'amber', 7 => 'amber', 8 => 'green', 9 => 'grey' );
+		return $map[ $n ];
+	}
+
+	public function test_each_line_alone(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$expect = $this->expectations();
 		for ( $n = 1; $n <= 8; $n++ ) {
 			$this->reset_options();
-			$err = $this->set_line( $n );
+			$err = $this->show( $this->fragment( $n ) );
 			$h   = Status::header( $err );
 			$this->assertSame( $this->colour( $n ), $h['colour'], "line $n" );
 			$this->assertStringContainsString( $expect[ $n ], $h['text'], "line $n" );
@@ -140,21 +185,26 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertSame( 'grey', Status::header()['colour'] );
 	}
 
+	/**
+	 * Lines n and n+1 stored together: the header shows line n. Pair 2/3 has its own test.
+	 */
 	public function test_higher_line_wins_in_each_adjacent_pair(): void {
 		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
-		for ( $n = 1; $n <= 8; $n++ ) {
+		$expect = $this->expectations();
+		foreach ( array( 1, 3, 4, 5, 6, 7 ) as $n ) {
 			$this->reset_options();
-			$err = $this->set_line( $n + 1 ) . $this->set_line( $n );
-			$a   = Status::header( $err );
-			$this->reset_options();
-			$err = $this->set_line( $n );
-			$this->assertSame( Status::header( $err ), $a, "pair $n" );
+			$err = $this->show( $this->fragment( $n ), $this->fragment( $n + 1 ) );
+			$h   = Status::header( $err );
+			$this->assertSame( $this->colour( $n ), $h['colour'], "pair $n/" . ( $n + 1 ) );
+			$this->assertStringContainsString( $expect[ $n ], $h['text'], "pair $n/" . ( $n + 1 ) );
 		}
 	}
 
 	public function test_pair_2_and_3_state_keeps_both_conditions(): void {
 		$this->state( array( 'failure' => array( 'reason' => 'access' ), 'last_import_result' => array( 'result' => 'no-pages' ) ) );
-		$this->assertSame( 'red', Status::header()['colour'] );
+		$h = Status::header();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertStringContainsString( 'no longer has access', $h['text'] );
 	}
 
 	public function test_basic_report_green_and_ignore(): void {
@@ -188,6 +238,10 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( wp_date( get_option( 'date_format' ), time() - 9 * DAY_IN_SECONDS ), $h['text'] );
 		$this->assertNotSame( '', $h['fix'] );
 		$this->state( array( 'weekly_on_at' => time() - 9 * DAY_IN_SECONDS, 'last_tried_at' => time() - DAY_IN_SECONDS ) );
+		$this->assertSame( 'grey', Status::header()['colour'] );
+		$this->state( array( 'weekly_on_at' => time() - 9 * DAY_IN_SECONDS ) );
+		$this->assertStringContainsString( 'hasn\'t run since', Status::header()['text'] );
+		$this->state( array( 'weekly_on_at' => time() - 7 * DAY_IN_SECONDS ) );
 		$this->assertSame( 'grey', Status::header()['colour'] );
 		update_option( 'perfdecay_weekly', 0 );
 		$this->state( array( 'last_tried_at' => time() - 30 * DAY_IN_SECONDS ) );
