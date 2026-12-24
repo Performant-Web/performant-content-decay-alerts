@@ -10,7 +10,9 @@ namespace Performant\ContentDecayAlerts;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Google\Property;
 use Performant\ContentDecayAlerts\Google\Token;
+use Performant\ContentDecayAlerts\Import\CsvReader;
 use Performant\ContentDecayAlerts\Jobs\CheckJob;
+use Performant\ContentDecayAlerts\Jobs\ImportJob;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -61,6 +63,18 @@ final class Rest {
 			)
 		);
 		self::route( '/check', WP_REST_Server::CREATABLE, 'check' );
+		self::route(
+			'/import',
+			WP_REST_Server::CREATABLE,
+			'import',
+			array(
+				'compared_with' => array(
+					'type'     => 'string',
+					'required' => true,
+					'enum'     => array( 'previous', 'year' ),
+				),
+			)
+		);
 		self::route( '/check/cancel', WP_REST_Server::CREATABLE, 'cancel' );
 		self::route( '/status', WP_REST_Server::READABLE, 'status' );
 		self::route(
@@ -209,6 +223,42 @@ final class Rest {
 	public static function check() {
 		$id = CheckJob::start( 'now' );
 		return is_wp_error( $id ) ? $id : new WP_REST_Response( array( 'job' => $id ), 202 );
+	}
+
+	/**
+	 * POST /import: refuse cheapest first, store the upload, start the job (SPEC F6).
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function import( WP_REST_Request $request ) {
+		if ( 'none' !== Status::connection() ) {
+			return self::error( 'perfdecay_has_key', __( 'Disconnect Google first to import a file.', 'performant-content-decay-alerts' ), 409 );
+		}
+		if ( null !== Core\Jobs::status() ) {
+			return self::error( 'perfdecay_busy', __( 'A job is already running.', 'performant-content-decay-alerts' ), 409 );
+		}
+		$file  = $request->get_file_params()['file'] ?? array();
+		$error = (int) ( $file['error'] ?? UPLOAD_ERR_NO_FILE );
+		if ( UPLOAD_ERR_INI_SIZE === $error || UPLOAD_ERR_FORM_SIZE === $error ) {
+			return self::error( 'perfdecay_too_large', __( 'This file is larger than 2 MB.', 'performant-content-decay-alerts' ), 400 );
+		}
+		$tmp     = UPLOAD_ERR_OK === $error && is_string( $file['tmp_name'] ?? null ) ? $file['tmp_name'] : '';
+		$checked = CsvReader::check( $tmp );
+		if ( is_wp_error( $checked ) ) {
+			return $checked;
+		}
+		$stored = Lifecycle::store_import( $tmp, true );
+		if ( is_wp_error( $stored ) ) {
+			return self::with_status( $stored, 500 );
+		}
+		$id = ImportJob::start( $stored, (string) $request['compared_with'] );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		$response = self::status();
+		$response->set_status( 202 );
+		return $response;
 	}
 
 	/**
