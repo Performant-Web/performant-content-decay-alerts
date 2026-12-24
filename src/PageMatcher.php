@@ -44,6 +44,22 @@ final class PageMatcher {
 	}
 
 	/**
+	 * Whether a URL is on this site: same host, and under the home URL's path.
+	 *
+	 * @param string $url A page URL from Google.
+	 */
+	public static function on_this_site( string $url ): bool {
+		$home = wp_parse_url( home_url() );
+		$page = wp_parse_url( $url );
+		if ( ! is_array( $page ) || strtolower( (string) ( $page['host'] ?? '' ) ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
+			return false;
+		}
+		$base = rtrim( (string) ( $home['path'] ?? '' ), '/' );
+		$path = (string) ( $page['path'] ?? '' );
+		return '' === $base || $path === $base || str_starts_with( $path, $base . '/' );
+	}
+
+	/**
 	 * Whether a post still counts as a page of this report: published, and of a viewable post type.
 	 *
 	 * @param int $post_id Post ID.

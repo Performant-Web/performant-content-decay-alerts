@@ -231,4 +231,12 @@ class PageMatcherTest extends WP_UnitTestCase {
 	public function test_qualifies_is_false_for_a_missing_post() {
 		$this->assertFalse( PageMatcher::qualifies( 999999 ) );
 	}
+
+	public function test_on_this_site_checks_host_and_subdirectory() {
+		add_filter( 'pre_option_home', static fn() => 'https://example.com/blog' );
+		$this->assertTrue( PageMatcher::on_this_site( 'https://example.com/blog/x' ) );
+		$this->assertTrue( PageMatcher::on_this_site( 'http://EXAMPLE.com/blog' ) );
+		$this->assertFalse( PageMatcher::on_this_site( 'https://example.com/blogger/x' ) );
+		$this->assertFalse( PageMatcher::on_this_site( 'https://www.example.com/blog/x' ) );
+	}
 }

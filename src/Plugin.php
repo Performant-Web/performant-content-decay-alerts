@@ -31,6 +31,7 @@ final class Plugin {
 		Lifecycle::register();
 		Core\Jobs::register_runner();
 		Jobs\CheckJob::register();
+		Jobs\ImportJob::register();
 		Schedule::register();
 		Rest::register();
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
