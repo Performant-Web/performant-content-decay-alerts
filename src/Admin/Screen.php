@@ -200,7 +200,7 @@ final class Screen {
 		if ( 'grey' === $line['colour'] ) {
 			$connection = Status::connection();
 			if ( 'none' === $connection ) {
-				echo '<p>' . self::connection_link( __( 'Connect Search Console', 'performant-content-decay-alerts' ) ) . ' | ' . self::connection_link( __( 'Upload an export', 'performant-content-decay-alerts' ) ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from escaped parts.
+				echo '<p>' . self::connection_link( __( 'Connect Search Console', 'performant-content-decay-alerts' ) ) . ' | ' . self::connection_link( __( 'Upload an export', 'performant-content-decay-alerts' ), 'perfdecay-import' ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from escaped parts.
 			} elseif ( 'key' === $connection ) {
 				echo '<p>' . self::connection_link( __( 'Open the Connection tab', 'performant-content-decay-alerts' ) ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from escaped parts.
 			}
@@ -304,10 +304,11 @@ final class Screen {
 	/**
 	 * A link to the Connection tab.
 	 *
-	 * @param string $text Link text.
+	 * @param string $text     Link text.
+	 * @param string $fragment Optional anchor on the tab.
 	 */
-	private static function connection_link( string $text ): string {
-		return '<a href="' . esc_url( self::url( 'connection' ) ) . '">' . esc_html( $text ) . '</a>';
+	private static function connection_link( string $text, string $fragment = '' ): string {
+		return '<a href="' . esc_url( self::url( 'connection' ) . ( '' === $fragment ? '' : '#' . $fragment ) ) . '">' . esc_html( $text ) . '</a>';
 	}
 
 	/**

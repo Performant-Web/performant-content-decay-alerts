@@ -308,6 +308,37 @@
 		} );
 	}
 
+	var upload = $( 'perfdecay-import-button' );
+	if ( upload ) {
+		upload.addEventListener( 'click', function () {
+			var chosen = $( 'perfdecay-import-file' ).files[ 0 ];
+			var radio = document.querySelector( 'input[name="perfdecay-compared"]:checked' );
+			if ( ! chosen || ! radio ) {
+				show( window.wp.i18n.__( 'Choose the file and what the newer range was compared with.', 'performant-content-decay-alerts' ) );
+				return;
+			}
+			if ( chosen.size > 2097152 ) {
+				show( root.dataset.importTooLarge );
+				return;
+			}
+			var data = new window.FormData();
+			data.append( 'file', chosen );
+			data.append( 'compared_with', radio.value );
+			upload.disabled = true;
+			show( '' );
+			window.wp.apiFetch( { path: base + '/import', method: 'POST', body: data } ).then( function () {
+				// The list tab shows the progress and Cancel, then the report.
+				var url = new window.URL( window.location.href );
+				url.searchParams.delete( 'tab' );
+				url.hash = '';
+				window.location.assign( url.toString() );
+			} ).catch( function ( error ) {
+				upload.disabled = false;
+				show( failure( error ) );
+			} );
+		} );
+	}
+
 	var retry = $( 'perfdecay-retry' );
 	if ( retry ) {
 		retry.addEventListener( 'click', function () {

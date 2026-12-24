@@ -56,7 +56,7 @@ class ConnectionTabTest extends WP_UnitTestCase {
 
 	public function test_no_key_shows_the_steps_and_the_form() {
 		$html = $this->render();
-		$this->assertSame( 5, substr_count( $html, '<li>' ) );
+		$this->assertSame( 8, substr_count( $html, '<li>' ) ); // Five key steps, three import steps.
 		$this->assertStringContainsString( '<textarea', $html );
 		$this->assertStringContainsString( 'Save key', $html );
 		$this->assertStringContainsString( 'accept=".json,application/json"', $html );
@@ -102,5 +102,28 @@ class ConnectionTabTest extends WP_UnitTestCase {
 			Screen::enqueue( $hook );
 			$this->assertSame( 'tools_page_' . Screen::SLUG === $hook, wp_script_is( 'perfdecay-screen', 'enqueued' ), $hook );
 		}
+	}
+
+	public function test_no_key_offers_the_import_form() {
+		$html = $this->render();
+		$this->assertStringContainsString( 'id="perfdecay-import"', $html );
+		$this->assertStringContainsString( 'accept=".csv,text/csv"', $html );
+		$this->assertSame( 2, substr_count( $html, 'name="perfdecay-compared"' ) );
+		$this->assertSame( 2, substr_count( $html, ' required' ) );
+		$this->assertStringNotContainsString( 'checked', $html );
+		$this->assertStringContainsString( 'Upload and build the report', $html );
+		$this->assertSame( 0, $this->requests );
+	}
+
+	public function test_without_openssl_the_import_is_still_offered() {
+		Credentials::assume_openssl( false );
+		$html = $this->render();
+		$this->assertStringContainsString( 'id="perfdecay-import"', $html );
+		$this->assertStringNotContainsString( 'id="perfdecay-key"', $html );
+	}
+
+	public function test_a_saved_key_has_no_import_form() {
+		$this->store_key();
+		$this->assertStringNotContainsString( 'perfdecay-import', $this->render() );
 	}
 }
