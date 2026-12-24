@@ -17,6 +17,7 @@ use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Google\Property;
 use Performant\ContentDecayAlerts\Google\Token;
 use Performant\ContentDecayAlerts\Lifecycle;
+use Performant\ContentDecayAlerts\PageMatcher;
 use Performant\ContentDecayAlerts\Pages;
 use Performant\ContentDecayAlerts\Periods;
 use Performant\ContentDecayAlerts\Rule;
@@ -226,7 +227,7 @@ final class CheckJob {
 		$rows = $answer['rows'];
 		$kept = array();
 		foreach ( $rows as $row ) {
-			if ( ! self::on_this_site( $row['url'] ) ) {
+			if ( ! PageMatcher::on_this_site( $row['url'] ) ) {
 				++$cursor['skipped'][ $period ];
 			} elseif ( ! apply_filters( 'perfdecay_skip_url', false, $row['url'] ) ) { // phpcs:ignore WordPress.NamingConventions.ValidHookName
 				$kept[] = $row;
@@ -284,22 +285,6 @@ final class CheckJob {
 		if ( ! Pages::swap( $report ) ) {
 			throw new \RuntimeException( 'The report could not be swapped in.' );
 		}
-	}
-
-	/**
-	 * Whether a URL is on this site: same host, and under the home URL's path.
-	 *
-	 * @param string $url A page URL from Google.
-	 */
-	private static function on_this_site( string $url ): bool {
-		$home = wp_parse_url( home_url() );
-		$page = wp_parse_url( $url );
-		if ( ! is_array( $page ) || strtolower( (string) ( $page['host'] ?? '' ) ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
-			return false;
-		}
-		$base = rtrim( (string) ( $home['path'] ?? '' ), '/' );
-		$path = (string) ( $page['path'] ?? '' );
-		return '' === $base || $path === $base || str_starts_with( $path, $base . '/' );
 	}
 
 	/**

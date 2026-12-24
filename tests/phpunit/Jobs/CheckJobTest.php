@@ -180,15 +180,6 @@ class CheckJobTest extends WP_UnitTestCase {
 		$this->assertCount( 8, $this->live() );
 	}
 
-	public function test_a_site_in_a_subdirectory_keeps_its_own_paths_only() {
-		add_filter( 'pre_option_home', static fn() => 'https://example.com/blog' );
-		$method = new \ReflectionMethod( CheckJob::class, 'on_this_site' );
-		$this->assertTrue( $method->invoke( null, 'https://example.com/blog/x' ) );
-		$this->assertTrue( $method->invoke( null, 'https://EXAMPLE.com/blog' ) );
-		$this->assertFalse( $method->invoke( null, 'https://example.com/blogger/x' ) );
-		$this->assertFalse( $method->invoke( null, 'https://www.example.com/blog/x' ) );
-	}
-
 	public function test_skip_url_filter_drops_without_counting() {
 		add_filter( 'perfdecay_skip_url', static fn( $skip, $url ) => str_contains( $url, '/tiny/' ) ? true : $skip, 10, 2 );
 		$this->run_check( 'basic' );
