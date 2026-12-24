@@ -196,6 +196,45 @@ class EmailTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->mails );
 	}
 
+	private function access_week(): void {
+		DecayLab::stop();
+		DecayLab::start( 'basic' );
+		DecayLab::fail( '403' );
+		CheckJob::start( 'weekly' );
+		$guard = 0;
+		while ( null !== Jobs::status() && $guard++ < 50 ) {
+			Jobs::run_batch( (string) Jobs::status()['id'] );
+		}
+	}
+
+	public function test_a_failed_cant_read_send_is_sent_by_the_next_failing_check() {
+		$this->mail_ok = false;
+		$this->access_week();
+		$this->assertCount( 1, $this->mails );
+		$this->assertFalse( Status::state()['cant_read_sent'] );
+		$this->assertTrue( Status::state()['email_failed'] );
+		// The access line outranks the email line in the header (F7).
+		$this->assertSame( 'red', Status::header()['colour'] );
+		$this->assertNotSame( 'The weekly email could not be sent. Check that this site can send mail.', Status::header()['text'] );
+
+		$this->mail_ok = true;
+		$this->access_week();
+		$this->assertCount( 2, $this->mails );
+		$this->assertStringContainsString( "can't read Search Console", $this->mails[1]['subject'] );
+		$this->assertTrue( Status::state()['cant_read_sent'] );
+		$this->assertFalse( Status::state()['email_failed'] );
+	}
+
+	public function test_one_new_page_gets_the_singular_subject() {
+		global $wpdb;
+		$this->week( 'basic' );
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET notified = 0 WHERE url = %s', Lifecycle::table(), home_url( '/gone/' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->mails = array();
+		\Performant\ContentDecayAlerts\Email::after_weekly_check();
+		$this->assertCount( 1, $this->mails );
+		$this->assertSame( '[' . get_bloginfo( 'name' ) . '] 1 page started losing clicks', $this->mails[0]['subject'] );
+	}
+
 	public function test_check_now_and_cli_never_send() {
 		$this->week( 'basic', 'now' );
 		$this->week( 'basic', 'cli' );
