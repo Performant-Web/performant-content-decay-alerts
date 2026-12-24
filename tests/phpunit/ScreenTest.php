@@ -178,6 +178,27 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 8, $wpdb->num_queries - $before );
 	}
 
+	public function test_render_with_a_running_job_stays_within_eight_queries() {
+		global $wpdb;
+		perfdecay_test_seed_report( 'basic' );
+		perfdecay_test_seed_rows( 120 );
+		$this->connect();
+		Jobs::register(
+			'count',
+			array(
+				'batch'   => static fn() => array( 'done' => true ),
+				'cleanup' => static function () {},
+			)
+		);
+		Jobs::start( 'count' );
+		wp_get_current_user();
+		Screen::load();
+		$before = $wpdb->num_queries;
+		$html   = $this->render( array( 'tab' => 'losing' ) );
+		$this->assertStringContainsString( 'perfdecay-cancel', $html ); // Positive control: the job box is in the render.
+		$this->assertLessThanOrEqual( 8, $wpdb->num_queries - $before );
+	}
+
 	public function test_a_subscriber_gets_no_menu_entry_and_no_capability() {
 		global $submenu, $menu;
 		$menu = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
