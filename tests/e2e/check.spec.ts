@@ -66,8 +66,11 @@ test.describe( 'Check now', () => {
 		testsCli( BATCH );
 		await page.reload();
 		await page.getByRole( 'button', { name: 'Cancel' } ).click();
-		await expect( page.locator( '#perfdecay-progress' ).filter( { hasText: 'Cancelling' } ).or( page.getByRole( 'button', { name: 'Check now' } ) ) ).toBeVisible();
+		// Batches run only from testsCli( BATCH ), so the job cannot end on its own here.
+		await expect( page.locator( '#perfdecay-progress' ) ).toContainText( 'Cancelling' );
+		testsCli( 'wp option get perfdecay_job_cancel' );
 		runBatches();
+		expect( testsCli( 'wp option get perfdecay_job || echo gone' ) ).toContain( 'gone' );
 		await page.goto( SCREEN );
 		await expect( rows ).toHaveCount( 4 );
 		for ( const [ i, path ] of [ '/gone/', '/guide-a/', '/guide-b/', '/new-post/' ].entries() ) {
