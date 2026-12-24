@@ -167,6 +167,19 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( '<table', $html );
 	}
 
+	public function test_no_key_and_no_report_links_the_empty_state_to_the_import_form() {
+		$html = $this->render();
+		$this->assertStringContainsString( 'No report yet.', $html );
+		$this->assertStringContainsString( 'tab=connection#perfdecay-import', $html );
+	}
+
+	public function test_the_import_link_is_absent_once_a_key_is_saved_or_connected() {
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		$this->assertStringNotContainsString( '#perfdecay-import', $this->render() );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		$this->assertStringNotContainsString( '#perfdecay-import', $this->render() );
+	}
+
 	public function test_render_stays_within_eight_queries() {
 		global $wpdb;
 		perfdecay_test_seed_report( 'basic' );

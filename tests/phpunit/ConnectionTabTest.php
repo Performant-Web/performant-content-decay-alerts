@@ -7,6 +7,7 @@
 
 use Performant\ContentDecayAlerts\Admin\ConnectionTab;
 use Performant\ContentDecayAlerts\Admin\Screen;
+use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Tests\TestKey;
 
@@ -39,6 +40,7 @@ class ConnectionTabTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
+		Jobs::stop_all();
 		Credentials::forget();
 		Credentials::assume_openssl( null );
 		parent::tear_down();
@@ -125,5 +127,27 @@ class ConnectionTabTest extends WP_UnitTestCase {
 	public function test_a_saved_key_has_no_import_form() {
 		$this->store_key();
 		$this->assertStringNotContainsString( 'perfdecay-import', $this->render() );
+	}
+
+	public function test_connected_has_no_import_form() {
+		$this->store_key();
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		$html = $this->render();
+		$this->assertStringContainsString( 'Connected as ', $html );
+		$this->assertStringNotContainsString( 'perfdecay-import', $html );
+	}
+
+	public function test_no_key_with_a_job_running_has_no_import_form() {
+		Jobs::register(
+			'count',
+			array(
+				'batch'   => static fn() => array( 'done' => true ),
+				'cleanup' => static function () {},
+			)
+		);
+		Jobs::start( 'count' );
+		$html = $this->render();
+		$this->assertStringContainsString( 'Save key', $html );
+		$this->assertStringNotContainsString( 'perfdecay-import', $html );
 	}
 }
