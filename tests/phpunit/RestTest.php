@@ -96,6 +96,25 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertFalse( get_transient( Credentials::TOKEN_TRANSIENT ) );
 	}
 
+	public function test_save_asks_google_for_a_token_even_when_one_is_cached() {
+		set_transient(
+			Credentials::TOKEN_TRANSIENT,
+			array(
+				'token' => 'cached-token',
+				'for'   => TestKey::CLIENT_EMAIL,
+			),
+			HOUR_IN_SECONDS
+		);
+		$response = $this->save();
+		$this->assertSame( 200, $response->get_status() );
+
+		$token_requests = array_filter(
+			DecayLab::requests(),
+			static fn( array $request ): bool => 'https://oauth2.googleapis.com/token' === $request['url']
+		);
+		$this->assertCount( 1, $token_requests );
+	}
+
 	public function test_unreachable_google_stores_nothing() {
 		DecayLab::token( 'timeout' );
 		$response = $this->save();
