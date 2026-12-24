@@ -8,6 +8,7 @@
 namespace Performant\ContentDecayAlerts;
 
 use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Import\CsvReader;
 
 /**
  * Check and list. A person at the shell counts as the owner; no command sends email, prints the key or the account's address.
@@ -51,6 +52,88 @@ final class Cli {
 			return;
 		}
 		$bar->finish();
+		$this->report_result( $out['result'] );
+	}
+
+	/**
+	 * Make a report from a Search Console export already on this server (SPEC §8 F7).
+	 *
+	 * The file is checked as an upload is. A copy goes into the plugin's folder and only the copy is deleted when the import ends: the owner's file is never changed or moved.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <file>
+	 * : The export's CSV file: the Pages table of a Search Console export.
+	 *
+	 * --compared-with=<period>
+	 * : Required. previous or year: what the file's second period is compared with.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-decay import export-previous.csv --compared-with=previous
+	 *
+	 * @param array<int,string>   $args       The file.
+	 * @param array<string,mixed> $assoc_args Flags.
+	 */
+	public function import( $args = array(), $assoc_args = array() ): void {
+		$path = (string) ( $args[0] ?? '' );
+		$ref  = (string) ( $assoc_args['compared-with'] ?? '' );
+		if ( '' === $path || ! in_array( $ref, array( 'previous', 'year' ), true ) ) {
+			$this->usage_error( __( 'Usage: wp performant-decay import <file> --compared-with=previous|year', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+			/* translators: %s: the path that was given. */
+			$this->usage_error( sprintf( __( "The file %s can't be opened.", 'performant-content-decay-alerts' ), $path ) );
+			return;
+		}
+		$this->ensure_table();
+		if ( 'none' !== Status::connection() ) {
+			\WP_CLI::error( __( 'Disconnect Google first to import a file.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		if ( null !== Jobs::status() ) {
+			\WP_CLI::error( __( 'Another check or import is running.', 'performant-content-decay-alerts' ) );
+			return;
+		}
+		$checked = CsvReader::check( $path );
+		if ( is_wp_error( $checked ) ) {
+			\WP_CLI::error( $checked->get_error_message() );
+			return;
+		}
+		$stored = Lifecycle::store_import( $path, false );
+		if ( is_wp_error( $stored ) ) {
+			\WP_CLI::error( $stored->get_error_message() );
+			return;
+		}
+		$lines = max( 1, substr_count( (string) file_get_contents( $stored ), "\n" ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$bar   = \WP_CLI\Utils\make_progress_bar( __( 'Reading', 'performant-content-decay-alerts' ), $lines );
+		$seen  = 0;
+		$tick  = static function ( array $progress ) use ( $bar, &$seen, $lines ): void {
+			$read = min( $lines, (int) ( $progress['rows_read'] ?? 0 ) );
+			while ( $seen < $read ) {
+				$bar->tick();
+				++$seen;
+			}
+		};
+		$out   = Jobs::run_to_end(
+			'import',
+			array(
+				'path'          => $stored,
+				'compared_with' => $ref,
+			),
+			$tick
+		);
+		if ( is_wp_error( $out ) ) {
+			wp_delete_file( $stored );
+			\WP_CLI::error( 'perfdecay_busy' === $out->get_error_code() ? __( 'Another check or import is running.', 'performant-content-decay-alerts' ) : $out->get_error_message() );
+			return;
+		}
+		$bar->finish();
+		if ( 'finished' === $out['result'] ) {
+			$this->report_made();
+			return;
+		}
 		$this->report_result( $out['result'] );
 	}
 
@@ -146,6 +229,26 @@ final class Cli {
 			self::class,
 			array( 'shortdesc' => 'Check for pages losing clicks, and list them.' )
 		);
+	}
+
+	/**
+	 * The summary of an import that made a report: the same three counts as the status header, then the lines that could not be read.
+	 */
+	private function report_made(): void {
+		$c    = Pages::count_by_status();
+		$text = sprintf(
+			/* translators: 1: pages losing clicks, 2: steady pages, 3: pages with too few clicks. */
+			__( 'Report made: %1$d pages losing clicks, %2$d steady, %3$d too few clicks to judge.', 'performant-content-decay-alerts' ),
+			$c['declining'] + $c['recent'] + $c['slow'],
+			$c['steady'] + $c['dip'],
+			$c['low']
+		);
+		$bad = (int) ( Pages::report()['bad_lines'] ?? 0 );
+		if ( $bad > 0 ) {
+			/* translators: %d: how many lines of the file could not be read. */
+			$text .= ' ' . sprintf( __( '%d lines of the file could not be read.', 'performant-content-decay-alerts' ), $bad );
+		}
+		\WP_CLI::success( $text );
 	}
 
 	/**
