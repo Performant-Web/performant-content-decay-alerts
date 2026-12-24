@@ -205,7 +205,8 @@ final class Lifecycle {
 		}
 		delete_transient( 'perfdecay_google_token' );
 		wp_unschedule_hook( self::CRON_HOOK );
-		wp_unschedule_hook( Jobs::HOOK );
+		// Queue also clears Action Scheduler: a batch orphaned by a killed request is not left behind.
+		Queue::unschedule( Jobs::HOOK );
 		Queue::purge();
 		self::remove_folder();
 

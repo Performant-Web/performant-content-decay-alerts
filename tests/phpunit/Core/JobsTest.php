@@ -205,14 +205,6 @@ class JobsTest extends WP_UnitTestCase {
 		);
 		$id     = Jobs::start( 'empty' );
 		$before = $wpdb->num_queries;
-		$seen   = array();
-		add_filter(
-			'query',
-			function ( $q ) use ( &$seen ) {
-				$seen[] = substr( $q, 0, 110 );
-				return $q;
-			}
-		);
 		Jobs::run_batch( $id, 0 );
 		$this->assertLessThanOrEqual( 5, $wpdb->num_queries - $before, substr( wp_json_encode( wp_list_pluck( $wpdb->queries, 0 ) ), 0, 1500 ) );
 	}
@@ -222,7 +214,7 @@ class JobsTest extends WP_UnitTestCase {
 		Jobs::cancel();
 		add_option( Jobs::LOCK, time(), '', false );
 		foreach ( array( Jobs::OPTION, Jobs::LOCK, Jobs::CANCEL ) as $o ) {
-			$this->assertContains( wp_load_alloptions()[ $o ] ?? null, array( null ) );
+			$this->assertArrayNotHasKey( $o, wp_load_alloptions() );
 		}
 		Lifecycle::uninstall();
 		$this->assert_ended();
@@ -230,7 +222,7 @@ class JobsTest extends WP_UnitTestCase {
 
 	public function test_action_scheduler_start_and_cancel() {
 		if ( ! function_exists( 'as_next_scheduled_action' ) ) {
-			$this->markTestSkipped( 'Action Scheduler is not active on the test site.' );
+			$this->markTestSkipped( 'Action Scheduler is not loaded on this test site: it is not a dependency (AGENTS.md). The release gate loads it with WooCommerce and reports whether this ran.' );
 		}
 		$id = Jobs::start( 'count' );
 		$this->assertNotFalse( as_next_scheduled_action( Jobs::HOOK, array( $id, 0 ), 'perfdecay' ) );
@@ -242,7 +234,7 @@ class JobsTest extends WP_UnitTestCase {
 	public function test_uninstall_removes_action_scheduler_actions_and_the_group() {
 		global $wpdb;
 		if ( ! function_exists( 'as_next_scheduled_action' ) ) {
-			$this->markTestSkipped( 'Action Scheduler is not active on the test site.' );
+			$this->markTestSkipped( 'Action Scheduler is not loaded on this test site: it is not a dependency (AGENTS.md). The release gate loads it with WooCommerce and reports whether this ran.' );
 		}
 		$groups = $wpdb->prefix . 'actionscheduler_groups';
 		$id     = Jobs::start( 'count' );

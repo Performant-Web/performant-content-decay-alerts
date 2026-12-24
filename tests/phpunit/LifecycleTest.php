@@ -8,6 +8,7 @@
 namespace Performant\ContentDecayAlerts\Tests;
 
 use Performant\ContentDecayAlerts\Core\Events;
+use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Lifecycle;
 use WP_UnitTestCase;
 
@@ -330,5 +331,17 @@ class LifecycleTest extends WP_UnitTestCase {
 		Lifecycle::deactivate();
 
 		$this->assertSame( array(), glob( $this->folder() . 'import-*.csv' ) );
+	}
+
+	public function test_uninstall_unschedules_the_job_batches_on_action_scheduler() {
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			$this->markTestSkipped( 'Action Scheduler is loaded on this test site, so the real call runs: JobsTest covers it.' );
+		}
+		require_once __DIR__ . '/fixtures/as-unschedule-stub.php';
+		$GLOBALS['perfdecay_as_calls'] = array();
+
+		Lifecycle::uninstall();
+
+		$this->assertSame( array( array( Jobs::HOOK, null, 'perfdecay' ) ), $GLOBALS['perfdecay_as_calls'] );
 	}
 }
