@@ -108,6 +108,17 @@ class PropertyTest extends WP_UnitTestCase {
 		$this->assertSame( 'Bearer tok', $this->requests[0][1]['headers']['Authorization'] );
 	}
 
+	public function test_unverified_prefix_alone_is_never_a_candidate() {
+		$this->fixture( 'unverified' );
+		$this->assertSame( array(), Property::fetch( 'tok', self::EMAIL ) );
+
+		$result = Property::resolve( 'tok', self::EMAIL );
+		$this->assertSame( 'key', $result['state'] );
+		$this->assertSame( array(), $result['candidates'] );
+		$this->assertStringContainsString( home_url(), $result['message'] );
+		$this->assertSame( '', Property::get() );
+	}
+
 	public function test_single_prefix_is_stored() {
 		$this->fixture( 'prefix' );
 		$this->assertSame( 'connected', Property::resolve( 'tok', self::EMAIL )['state'] );
