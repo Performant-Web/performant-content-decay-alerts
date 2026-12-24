@@ -15,6 +15,10 @@ function labRequests(): number {
 // proven in Core/JobsTest; here only the check's own batches matter.
 const BATCH = `wp eval '$j = \\Performant\\ContentDecayAlerts\\Core\\Jobs::status(); if ( ! $j ) { echo "idle"; } else { \\Performant\\ContentDecayAlerts\\Core\\Jobs::run_batch( $j["id"], $j["batch"] ); }'`;
 
+function runOneBatch(): void {
+	testsCli( BATCH );
+}
+
 function runBatches(): void {
 	for ( let i = 0; i < 40; i++ ) {
 		if ( testsCli( BATCH ).includes( 'idle' ) ) {
@@ -59,5 +63,26 @@ test.describe( 'Check now', () => {
 		await page.goto( SCREEN );
 		await expect( rows.filter( { hasText: '/gone/' } ) ).toContainText( 'Losing clicks' );
 		expect( labRequests() - before ).toBe( 4 );
+	} );
+
+	test( 'Cancel stops a running check and keeps the previous report', async ( { page } ) => {
+		await page.goto( SCREEN );
+		const rows = page.locator( 'table.wp-list-table tbody tr' );
+		await expect( rows ).toHaveCount( 4 );
+		const previous = await rows.allTextContents();
+
+		await page.getByRole( 'button', { name: 'Check now' } ).click();
+		await expect( page.getByRole( 'button', { name: 'Cancel', exact: true } ) ).toBeVisible();
+		runOneBatch();
+		await page.getByRole( 'button', { name: 'Cancel', exact: true } ).click();
+		// Cancel only flags the job; the next batch stops it (Jobs::cancel), so the line reads Cancelling until then.
+		await expect( page.locator( '#perfdecay-progress' ) ).toContainText( 'Cancelling' );
+		runOneBatch();
+		await page.goto( SCREEN );
+		await expect( page.getByRole( 'button', { name: 'Check now' } ) ).toBeVisible();
+		expect( testsCli( 'wp eval \'echo \\Performant\\ContentDecayAlerts\\Core\\Jobs::status() ? "running" : "idle";\'' ) ).toContain( 'idle' );
+
+		await expect( rows ).toHaveCount( 4 );
+		expect( await rows.allTextContents() ).toEqual( previous );
 	} );
 } );
