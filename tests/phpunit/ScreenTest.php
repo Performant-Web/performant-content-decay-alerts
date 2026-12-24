@@ -60,6 +60,37 @@ class ScreenTest extends WP_UnitTestCase {
 		return false !== $x && false !== $y && $x < $y;
 	}
 
+	/**
+	 * The table row that shows $path: from its `<tr` to its `</tr>`. Empty when the page is missing.
+	 *
+	 * @param string $html The rendered screen.
+	 * @param string $path The page's path, as the report stores it.
+	 */
+	private function row( string $html, string $path ): string {
+		$at = strpos( $html, home_url( $path ) );
+		if ( false === $at ) {
+			return '';
+		}
+		$start = strrpos( substr( $html, 0, $at ), '<tr' );
+		$end   = strpos( $html, '</tr>', $at );
+		return ( false === $start || false === $end ) ? '' : substr( $html, $start, $end - $start );
+	}
+
+	/**
+	 * The first data row of the table, so an ordering test can name the row that comes first.
+	 *
+	 * @param string $html The rendered screen.
+	 */
+	private function first_row( string $html ): string {
+		$body  = strpos( $html, '<tbody' );
+		$start = false === $body ? false : strpos( $html, '<tr', $body );
+		if ( false === $start ) {
+			return '';
+		}
+		$end = strpos( $html, '</tr>', $start );
+		return false === $end ? '' : substr( $html, $start, $end - $start );
+	}
+
 	public function test_losing_clicks_lists_the_flagged_pages_in_order() {
 		perfdecay_test_seed_report( 'basic' );
 		$html = $this->render();
@@ -76,6 +107,19 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '24, was 50 in the 28 days before', $html );
 		$this->assertStringContainsString( 'notice-success', $html );
 		$this->assertStringContainsString( 'How this list is made', $html );
+	}
+
+	public function test_each_flagged_row_shows_its_own_hint() {
+		perfdecay_test_seed_report( 'basic' );
+		$html = $this->render();
+		foreach ( array( '/gone/', '/guide-a/', '/new-post/' ) as $path ) {
+			$row = $this->row( $html, $path );
+			$this->assertStringContainsString( 'Shown less often in search</strong>', $row, $path );
+			$this->assertStringNotContainsString( 'Shown as often, clicked less', $row, $path );
+		}
+		$row = $this->row( $html, '/guide-b/' );
+		$this->assertStringContainsString( 'Shown as often, clicked less</strong>', $row );
+		$this->assertStringNotContainsString( 'Shown less often in search', $row );
 	}
 
 	public function test_a_page_without_a_post_has_no_edit_link() {
@@ -103,7 +147,7 @@ class ScreenTest extends WP_UnitTestCase {
 		$search = $this->render( array( 'tab' => 'all', 's' => 'guide' ) );
 		$this->assertSame( 2, substr_count( $search, 'data-colname="Page"' ) );
 		$sorted = $this->render( array( 'tab' => 'all', 'orderby' => 'cur_clicks', 'order' => 'desc' ) );
-		$this->assertTrue( $this->before( $sorted, '/growing/', '/steady/' ) );
+		$this->assertStringContainsString( '/growing/', $this->first_row( $sorted ) );
 		$this->assertStringContainsString( 'No pages match.', $this->render( array( 'tab' => 'all', 's' => 'zzz' ) ) );
 	}
 
@@ -134,14 +178,20 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 8, $wpdb->num_queries - $before );
 	}
 
-	public function test_a_subscriber_gets_no_menu_entry() {
+	public function test_a_subscriber_gets_no_menu_entry_and_no_capability() {
 		global $submenu, $menu;
-		$menu    = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$menu = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		// Positive control: an administrator gets the entry, so the empty result below means something.
+		$submenu = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		Screen::add_menu();
+		$this->assertContains( Screen::SLUG, wp_list_pluck( $submenu['tools.php'] ?? array(), 2 ) );
+
 		$submenu = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
 		Screen::add_menu();
-		$this->assertFalse( user_can( get_current_user_id(), Screen::capability() ) );
-		$this->assertEmpty( $submenu['tools.php'] ?? array() );
+		$this->assertFalse( current_user_can( Screen::capability() ) );
+		$this->assertNotContains( Screen::SLUG, wp_list_pluck( $submenu['tools.php'] ?? array(), 2 ) );
 	}
 
 	private function connect(): void {
