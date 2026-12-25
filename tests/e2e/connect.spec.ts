@@ -4,6 +4,8 @@ import { testsCli } from './utils/debug-log';
 // F2's main flow (SPEC §8): paste the test key, Save key, connected, no key in the page, Disconnect; then a site Google can't see.
 const TAB = '/wp-admin/tools.php?page=performant-content-decay-alerts&tab=connection';
 const PLUGIN_DIR = 'wp-content/plugins/performant-content-decay-alerts/tests/e2e/fixtures';
+// The setup steps are the first list; the export upload (#perfdecay-import) has its own.
+const STEPS = '.perfdecay-connection > ol > li';
 const MESSAGE = /can't see/i;
 
 function lab( on: boolean, sites = 'domain' ): void {
@@ -21,7 +23,7 @@ test.describe( 'Connection tab', () => {
 		lab( true );
 		const key = testsCli( `wp eval-file ${ PLUGIN_DIR }/test-key.php` );
 		await page.goto( TAB );
-		await expect( page.locator( 'ol li' ) ).toHaveCount( 5 );
+		await expect( page.locator( STEPS ) ).toHaveCount( 5 );
 		await page.getByLabel( 'Service account key (JSON)' ).fill( key );
 		await page.getByRole( 'button', { name: 'Save key' } ).click();
 		await expect( page.locator( '.perfdecay-connection' ) ).toContainText( /Connected as decay-lab@decay-lab\.iam\.gserviceaccount\.com to sc-domain:/ );
@@ -29,7 +31,7 @@ test.describe( 'Connection tab', () => {
 
 		page.once( 'dialog', ( dialog ) => dialog.accept() );
 		await page.getByRole( 'button', { name: 'Disconnect' } ).click();
-		await expect( page.locator( 'ol li' ) ).toHaveCount( 5 );
+		await expect( page.locator( STEPS ) ).toHaveCount( 5 );
 	} );
 
 	test( 'a site Google cannot see shows the key saved state', async ( { page } ) => {
