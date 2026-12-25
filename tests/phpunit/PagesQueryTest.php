@@ -189,4 +189,21 @@ class PagesQueryTest extends WP_UnitTestCase {
 		$this->assertCount( 20, $result['rows'] );
 		$this->assertSame( 120, $result['total'] );
 	}
+
+	public function test_chunk_matches_all_in_order_with_one_query(): void {
+		global $wpdb;
+		foreach ( array( 'lost', 'cur_clicks' ) as $orderby ) {
+			foreach ( array( 'asc', 'desc' ) as $order ) {
+				$args   = array(
+					'orderby'  => $orderby,
+					'order'    => $order,
+					'per_page' => 100,
+				);
+				$before = $wpdb->num_queries;
+				$chunk  = Pages::chunk( $args, 0, 100 );
+				$this->assertSame( 1, $wpdb->num_queries - $before );
+				$this->assertSame( array_column( Pages::all( $args )['rows'], 'id' ), array_column( $chunk, 'id' ) );
+			}
+		}
+	}
 }
