@@ -228,6 +228,11 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertNotContains( Screen::SLUG, wp_list_pluck( $submenu['tools.php'] ?? array(), 2 ) );
 	}
 
+	public function test_tabs_in_order() {
+		$this->assertSame( array( 'losing', 'all', 'history', 'connection' ), array_keys( Screen::tabs() ) );
+		$this->assertSame( array( 'Losing clicks', 'All pages', 'History', 'Connection' ), array_values( Screen::tabs() ) );
+	}
+
 	private function connect(): void {
 		Credentials::store( Credentials::parse( TestKey::json() ) );
 		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
