@@ -8,6 +8,7 @@
 namespace Performant\ContentDecayAlerts;
 
 use Performant\ContentDecayAlerts\Core\Jobs;
+use Performant\ContentDecayAlerts\Export\CsvWriter;
 use Performant\ContentDecayAlerts\Import\CsvReader;
 
 /**
@@ -16,8 +17,6 @@ use Performant\ContentDecayAlerts\Import\CsvReader;
 final class Cli {
 
 	private const FORMATS = array( 'table', 'json', 'csv' );
-
-	private const FIELDS = array( 'url', 'status', 'hint', 'clicks', 'clicks_previous', 'clicks_year_ago', 'clicks_lost', 'impressions', 'position', 'flagged_since' );
 
 	private const PAGE = 500;
 
@@ -165,7 +164,7 @@ final class Cli {
 			$this->usage_error( sprintf( __( 'Unknown format: %1$s. Use one of %2$s.', 'performant-content-decay-alerts' ), $format, implode( ', ', self::FORMATS ) ) );
 			return;
 		}
-		\WP_CLI\Utils\format_items( $format, $this->items( $status ), self::FIELDS );
+		\WP_CLI\Utils\format_items( $format, $this->items( $status ), CsvWriter::FIELDS );
 	}
 
 	/**
@@ -336,33 +335,11 @@ final class Cli {
 				)
 			)['rows'];
 			foreach ( $page as $row ) {
-				$items[] = self::item( $row, $has_year );
+				$items[] = CsvWriter::fields( $row, $has_year );
 			}
 			$short = count( $page ) < self::PAGE;
 			++$paged;
 		} while ( ! $short );
 		return $items;
-	}
-
-	/**
-	 * One table row as the ten columns.
-	 *
-	 * @param array<string,mixed> $row      The stored row.
-	 * @param bool                $has_year Whether the report has the year-ago period.
-	 * @return array<string,mixed>
-	 */
-	private static function item( array $row, bool $has_year ): array {
-		return array(
-			'url'             => (string) $row['url'],
-			'status'          => (string) $row['status'],
-			'hint'            => (string) ( $row['hint'] ?? '' ),
-			'clicks'          => $row['cur_clicks'],
-			'clicks_previous' => $row['prev_clicks'],
-			'clicks_year_ago' => $has_year ? $row['year_clicks'] : '',
-			'clicks_lost'     => $row['lost'],
-			'impressions'     => $row['cur_impr'],
-			'position'        => $row['cur_pos'],
-			'flagged_since'   => (string) ( $row['flagged_since'] ?? '' ),
-		);
 	}
 }
