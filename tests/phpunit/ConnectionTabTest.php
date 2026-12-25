@@ -146,6 +146,7 @@ class ConnectionTabTest extends WP_UnitTestCase {
 			)
 		);
 		Jobs::start( 'count' );
+		$this->assertNotNull( Jobs::status(), 'The precondition: a job must be running, or the form check below proves nothing.' );
 		$html = $this->render();
 		$this->assertStringContainsString( 'Save key', $html );
 		$this->assertStringNotContainsString( 'perfdecay-import', $html );
