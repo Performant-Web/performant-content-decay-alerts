@@ -160,7 +160,8 @@ class PagesTest extends WP_UnitTestCase {
 		$this->assertSame( 'ignored', $live['https://e.com/a']['status'] );
 		$this->assertNull( $live['https://e.com/a']['cur_clicks'] );
 		$this->assertSame( '5', $live['https://e.com/b']['cur_clicks'] );
-		$this->assertSame( array( 'source' => 'google' ), Pages::report() );
+		$this->assertSame( 'google', Pages::report()['source'] );
+		$this->assertCount( 1, Pages::report()['history'] );
 		$this->assertSame( 1, $fired );
 
 		$sql   = array_map( static fn( $q ) => $q[0], $wpdb->queries );
@@ -273,5 +274,27 @@ class PagesTest extends WP_UnitTestCase {
 		$this->insert_live( 'https://e.com/a', 0 );
 		$found = Pages::live_by_hashes( array( md5( 'https://e.com/a' ), md5( 'nope' ) ) );
 		$this->assertSame( array( md5( 'https://e.com/a' ) ), array_keys( $found ) );
+	}
+
+	public function test_swap_writes_the_report_once_with_its_history() {
+		$writes = 0;
+		add_filter(
+			'pre_update_option_' . Pages::REPORT_OPTION,
+			static function ( $value ) use ( &$writes ) {
+				++$writes;
+				return $value;
+			}
+		);
+		$seen = null;
+		add_action(
+			'perfdecay_report_ready',
+			static function ( $report ) use ( &$seen ) {
+				$seen = $report;
+			}
+		);
+		$this->assertTrue( Pages::swap( array( 'source' => 'google' ) ) );
+		$this->assertSame( 1, $writes );
+		$this->assertArrayHasKey( 'history', $seen );
+		$this->assertCount( 1, $seen['history'] );
 	}
 }
