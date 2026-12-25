@@ -14,6 +14,7 @@ use Performant\ContentDecayAlerts\Core\Events;
 use Performant\ContentDecayAlerts\Core\Jobs;
 use Performant\ContentDecayAlerts\Google\Client;
 use Performant\ContentDecayAlerts\Google\Credentials;
+use Performant\ContentDecayAlerts\History;
 use Performant\ContentDecayAlerts\Jobs\CheckJob;
 use Performant\ContentDecayAlerts\Lifecycle;
 use Performant\ContentDecayAlerts\Pages;
@@ -31,6 +32,8 @@ require_once dirname( __DIR__ ) . '/fixtures/wp-cli-fake.php';
 class CliTest extends WP_UnitTestCase {
 
 	private const COLUMNS = array( 'url', 'status', 'hint', 'clicks', 'clicks_previous', 'clicks_year_ago', 'clicks_lost', 'impressions', 'position', 'flagged_since' );
+
+	private const HISTORY_COLUMNS = array( 'day', 'source', 'end', 'flagged', 'steady', 'dip', 'low', 'ignored', 'clicks', 'clicks_previous', 'clicks_year_ago', 'site_down', 'cut' );
 
 	public function set_up() {
 		parent::set_up();
@@ -147,6 +150,120 @@ class CliTest extends WP_UnitTestCase {
 		WP_CLI::reset();
 		$this->assertSame( 2, $this->run_cli( 'list_', array( 'format' => 'xml' ) ) );
 		$this->assertNull( WP_CLI::$printed );
+	}
+
+	/**
+	 * Seeds each set as a report of its own day, and stores their entries newest first, as the swap does.
+	 *
+	 * @param array<int,array{0:string,1:string}> $sets [set, day] pairs, oldest first.
+	 */
+	private function store_history( array $sets ): void {
+		$entries = array();
+		foreach ( $sets as $pair ) {
+			perfdecay_test_seed_report( $pair[0], array( 'day' => $pair[1] ) );
+			$entries[] = History::entry( Pages::report() );
+		}
+		$this->write_history( array_reverse( $entries ) );
+	}
+
+	/**
+	 * Stores the history of the stored report, replacing any earlier one.
+	 *
+	 * @param array<int,array<string,mixed>> $entries Entries, newest first.
+	 */
+	private function write_history( array $entries ): void {
+		$report            = Pages::report();
+		$report['history'] = $entries;
+		update_option( Pages::REPORT_OPTION, wp_json_encode( $report ), false );
+	}
+
+	public function test_history_csv_lists_the_last_reports_newest_first(): void {
+		$this->store_history( array( array( 'basic', '2026-12-12' ), array( 'basic-2', '2026-12-19' ) ) );
+		$this->assertSame( 0, $this->run_cli( 'history', array( 'format' => 'csv' ) ) );
+
+		$this->assertSame( 'csv', WP_CLI::$printed['format'] );
+		$this->assertSame( self::HISTORY_COLUMNS, WP_CLI::$printed['fields'] );
+		$this->assertCount( 2, WP_CLI::$printed['items'] );
+		$this->assertSame( '2026-12-19', WP_CLI::$printed['items'][0]['day'] );
+		$this->assertSame( 5, WP_CLI::$printed['items'][0]['flagged'] );
+		$this->assertSame( 'google', WP_CLI::$printed['items'][0]['source'] );
+
+		$handle = fopen( 'php://memory', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		fputcsv( $handle, WP_CLI::$printed['fields'] );
+		foreach ( WP_CLI::$printed['items'] as $item ) {
+			$this->assertSame( self::HISTORY_COLUMNS, array_keys( $item ) );
+			fputcsv( $handle, $item );
+		}
+		rewind( $handle );
+		$lines = array_map( 'str_getcsv', explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
+		$this->assertCount( 3, $lines );
+		$this->assertCount( 13, $lines[1] );
+	}
+
+	public function test_history_without_an_entry_prints_no_rows_and_succeeds(): void {
+		foreach ( array( 'csv', 'json' ) as $format ) {
+			WP_CLI::reset();
+			$this->assertSame( 0, $this->run_cli( 'history', array( 'format' => $format ) ) );
+			$this->assertSame( self::HISTORY_COLUMNS, WP_CLI::$printed['fields'] );
+			$this->assertSame( array(), WP_CLI::$printed['items'] );
+		}
+	}
+
+	public function test_history_wrong_format_exits_2(): void {
+		$this->store_history( array( array( 'basic', '2026-12-19' ) ) );
+		$this->assertSame( 2, $this->run_cli( 'history', array( 'format' => 'nonsense' ) ) );
+		$this->assertStringContainsString( 'Unknown format: nonsense', WP_CLI::$said[0][1] );
+		$this->assertNull( WP_CLI::$printed );
+	}
+
+	public function test_history_import_entry_has_empty_end_and_year_cells(): void {
+		perfdecay_test_seed_report( 'basic', array( 'day' => '2026-12-19' ) );
+		$entry                   = History::entry( Pages::report() );
+		$entry['source']         = 'import';
+		$entry['end']            = null;
+		$entry['totals']['year'] = null;
+		$this->write_history( array( $entry ) );
+
+		$this->assertSame( 0, $this->run_cli( 'history', array( 'format' => 'csv' ) ) );
+		$this->assertSame( '', WP_CLI::$printed['items'][0]['end'] );
+		$this->assertSame( '', WP_CLI::$printed['items'][0]['clicks_year_ago'] );
+	}
+
+	public function test_history_makes_no_request_sends_no_mail_and_no_page_query(): void {
+		$this->store_history( array( array( 'basic', '2026-12-19' ) ) );
+		$http  = 0;
+		$mail  = 0;
+		$pages = 0;
+
+		$count_http = static function ( $pre ) use ( &$http ) {
+			++$http;
+			return $pre;
+		};
+
+		$count_mail = static function ( $pre ) use ( &$mail ) {
+			++$mail;
+			return $pre;
+		};
+
+		$count_query = static function ( $sql ) use ( &$pages ) {
+			if ( false !== strpos( (string) $sql, 'perfdecay_pages' ) ) {
+				++$pages;
+			}
+			return $sql;
+		};
+		add_filter( 'pre_http_request', $count_http );
+		add_filter( 'pre_wp_mail', $count_mail );
+		add_filter( 'query', $count_query );
+		try {
+			$this->run_cli( 'history', array( 'format' => 'json' ) );
+		} finally {
+			remove_filter( 'pre_http_request', $count_http );
+			remove_filter( 'pre_wp_mail', $count_mail );
+			remove_filter( 'query', $count_query );
+		}
+		$this->assertSame( 0, $http );
+		$this->assertSame( 0, $mail );
+		$this->assertSame( 0, $pages );
 	}
 
 	public function test_check_without_a_key_requests_nothing_and_exits_1(): void {

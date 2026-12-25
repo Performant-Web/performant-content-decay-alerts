@@ -93,6 +93,7 @@ WP-CLI (`wp performant-decay`):
 
 * `check`: runs a check to the end, with a progress bar. Exit code 0 when a report was made, whatever it holds. Exit code 1 when the check stopped, Google is not connected, or another check or import is running.
 * `list [--status=<status>|flagged] [--format=table|json|csv]`: lists the pages, the flagged ones by default, biggest loss first. Exit code 0. Exit code 2 for an unknown status.
+* `history [--format=table|json|csv]`: the counts of the last 10 reports, newest first. Exit code 0. Exit code 2 for an unknown format.
 * `cleanup --network`: removes the plugin's data from every site of a network, 100 sites at a time, so that the plugin can be deleted. See the FAQ.
 
 == Changelog ==
