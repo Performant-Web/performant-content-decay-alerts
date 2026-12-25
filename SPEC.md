@@ -82,6 +82,9 @@ From the plugin pages, Google's documentation and the published guides read on t
 | *Search Engine Insights:* per-page impressions and clicks | v0.1, in the list | F4 |
 | *Search Engine Insights:* dashboard widget; keyword and country reports | not doing: Search Console and the plugins above show them | §7 |
 | *Search Engine Insights:* choose which roles see the reports | v0.1 through the `perfdecay_capability` filter | §8 |
+| Scan history (the row above marked later) | **v0.2**: the summaries of the last 10 reports, as counts, on a History tab and in WP-CLI | F8 |
+| CSV export (the row above marked later) | **v0.2**: a Download CSV button on both list tabs | F9 |
+| *NicheTriage:* keeps the 5 latest imports (the row above marked later) | **v0.2**: the summaries of the last 10 reports, imports included | F8 |
 
 ## 5. Search keywords
 
@@ -134,6 +137,15 @@ The plugin does the whole job for one site: the list, each week, with the reason
 - **Notes, owners and "done" on a page.** v0.1 has Ignore; a to-do workflow waits for support requests.
 - **Editing a page, or changing anything in Search Console** (Must never 5).
 - **Other subdomains of a domain property, and term, author or date archives as WordPress objects.** Their URLs on this site's host are listed and judged like any page; only posts, and the home page when a static front page is set, get a title and an Edit link.
+
+**v0.2 scope** (decided 2026-12-25: v0.2 is written now and does not wait for v0.1's release). Everything in v0.1 stays as written; v0.2 adds, free like the rest:
+
+| Capability | In v0.2 |
+| --- | --- |
+| History: the summaries of the last 10 reports (counts only), on a History tab and in WP-CLI | **v0.2**, F8 |
+| Download CSV of what the Losing clicks or All pages tab shows, with its filter | **v0.2**, F9 |
+
+v0.2 makes no new request to Google, sends nothing off the site, adds no Composer or npm dependency and stores no new kind of data: the history lives inside the report's option (§9).
 
 ## 8. User flows and acceptance criteria
 
@@ -378,9 +390,55 @@ WP-CLI (a person at the shell counts as the owner for Must never 7; no command s
 - [ ] Given `wp performant-decay check` with no key, then nothing is requested and the exit code is 1; given `--status=nonsense`, the exit code is 2.
 - [ ] Given `POST /settings` with `weekly` true while not connected, then the answer is 409 and nothing is scheduled.
 
+**v0.2 features.** F8 and F9 continue the numbering. v0.2 is done when every box under them is ticked. Where F7 says "three tabs", v0.2 makes it four (F8); nothing else in F1 to F7 changes.
+
+**F8 History of reports (v0.2).** Code: `History`, `Admin\HistoryTab`, the `history` command of `Cli`. Needs no connection and no request: it is made from the reports the plugin already makes.
+
+*What is kept.* At each swap (F3 step 4, also for an import), `History::entry( report )` (pure) takes from the report's facts: `source`, the report's day, `end`, `M`, `D` and `K` as used, the count of rows per status, the clicks totals of the three periods (null for a period the report doesn't have), `site_down`, which periods were cut, *skipped* and *bad lines*. `perfdecay_report` is then written with one more key, `history`: this entry first, then the entries of the report it replaces (read before the write, inside the job's lock), at most 10 (`History::MAX`, a constant; older ones are dropped). A check or import that fails or is cancelled adds no entry (Must never 9). An entry holds no URL, title or per-page number, so it is under 1 KB and `history` under 10 KB. No new option, table or column: Keep data, Deactivate, Disconnect and Uninstall treat the history as part of the report (§9, §14).
+
+*The tab.* **History**, the third of four tabs (Losing clicks, All pages, History, Connection), server-rendered. Above the table: "The last <n> reports, newest first. These are counts only; the lists themselves aren't kept. A count moves when pages cross the rule's lines, so it is not a measure of how the site is doing." Columns: Date; Source ("Search Console check" or "Uploaded export"); Period ends (the date, or "—" for an import); Pages losing clicks (declining, recent and slow); Change; Steady; Dip; Too few clicks; Ignored; Clicks in the current period (with the previous and year-ago totals beside it, "—" for a period the report doesn't have); Notes. *Change* is the difference in Pages losing clicks from the entry below it, shown as "+2", "−1" or "0", and only when that entry has the same source and the same `M`, `D` and `K`; otherwise "—" with the reason "Not comparable: the source or the rule's numbers differ." (so a filter that changed a number is never shown as a trend; Must never 1). *Notes* says "Clicks down across the whole site" when `site_down` isn't `none`, "Some pages with few clicks may be missing" when a period was cut, and "<n> lines of the file could not be read" for an import with bad lines. No chart, no colour for better or worse, no words about why a count moved (Must never 4).
+
+*States.* No entry: "No history yet. Each finished check or import adds a line here, and the last 10 are kept." A report made before the update to v0.2 has no entry, and nothing is made up for it: when a report exists and the history has no entry, the line adds "The report on the Losing clicks tab was made before history was kept." A running check or import changes nothing here until its swap. Unreadable stored history (not a list, or an entry that isn't an object): the bad entries are skipped, the rest shown, one line "History could not be read" goes to the event log, and nothing is deleted; the next swap writes a clean list. The tab needs the screen's capability (`manage_options`); it has no REST route and no action.
+
+*WP-CLI.* `wp performant-decay history [--format=table|json|csv]`, newest first; columns `day`, `source`, `end`, `flagged`, `steady`, `dip`, `low`, `ignored`, `clicks`, `clicks_previous`, `clicks_year_ago`, `site_down`, `cut`. Exit code 0, also with no entry (a header only for `csv`, `[]` for `json`); 2 for an unknown format. It sends nothing and asks Google nothing.
+
+Out of scope: a chart; the lists of earlier reports; a per-page history; a different cap on the number of entries; email about history.
+- [ ] Given the lab's `basic` check and then `basic-2` a week later, then the History tab lists 2 entries, newest first: the first has Pages losing clicks 5 (3 declining, 1 slow, 1 recent) and Change "+1", the second 4 and Change "—", and the Notes cells are empty.
+- [ ] Given 11 finished reports, then 10 entries are kept and the oldest is gone from the tab, from `wp performant-decay history` and from `perfdecay_report`.
+- [ ] Given a check that stops as `quota`, and a cancelled check, then neither adds an entry and the history is unchanged.
+- [ ] Given an import after a check, then its entry says "Uploaded export" with "—" for Period ends, and its Change is "—"; given a check after it, its Change is "—" too.
+- [ ] Given `perfdecay_min_drop` filtered to 30 for the second of two checks on the same data, then its Change is "—" and the reason is shown.
+- [ ] Given the `site-wide` data, then the entry's Notes say "Clicks down across the whole site"; given the `large` data with `perfdecay_max_rows` at 1,000, then they say "Some pages with few clicks may be missing".
+- [ ] Given a report with no `history` key (made by v0.1), then the tab shows the empty state with the "made before history was kept" line, and the next finished report writes the first entry.
+- [ ] Given a stored history whose third entry isn't an object, then the tab shows the other entries, the event log has one "History could not be read" line, and the screen doesn't fail.
+- [ ] Given an entry, then it contains no URL, title or page ID, and the History tab and the `history` command make no outbound request and no database query on `perfdecay_pages`.
+- [ ] Given a subscriber or a logged-out request, then the History tab answers 403 or a login redirect, and shows no entry.
+- [ ] Given `wp performant-decay history --format=csv` on 2 entries, then the output is valid CSV with the 13 columns and 2 rows; given `--format=nonsense`, the exit code is 2.
+
+**F9 Download CSV (v0.2).** Code: `Export\CsvWriter`, `Admin\Download`. A **Download CSV** button above the table on the Losing clicks and All pages tabs, shown only while the table has live rows. It downloads what the tab shows, all of it and not the one page of 50: on Losing clicks the flagged pages; on All pages the pages the status filter, the search and the order show. The button is a link to `admin-post.php?action=perfdecay_download` with the tab, `status`, `s`, `orderby` and `order` of the screen and a nonce (`perfdecay_download`).
+
+*The request.* `Download` checks, in this order: the capability (403), the nonce (403), the arguments (400 for an unknown tab, status or order), the table (409 "There is no report to download yet." when there are no live rows). It then streams `text/csv; charset=utf-8` as an attachment, `content-disposition` file name `content-decay-<home host>-<report day>.csv`. It reads the live rows only (`gen` 0), 1,000 rows a query, with `LIMIT` and `OFFSET` in the screen's order (ties by `id`), and writes each chunk with `fputcsv` before reading the next, so memory stays flat; the table's cap (§9) bounds the work at 31,000 rows. It makes no request to anyone, sends no email, writes nothing to the database or the event log, and works while a check or import runs (the live rows don't change until the swap). A report whose filter matches nothing still downloads: a header line only.
+
+*The file.* A UTF-8 byte-order mark (open question 6), then a header line and one line per page, with the ten columns of `wp performant-decay list`, in that order and with those names: `url`, `status`, `hint`, `clicks`, `clicks_previous`, `clicks_year_ago`, `clicks_lost`, `impressions`, `position`, `flagged_since`. Whole numbers as digits; `position` as stored, two decimals; `flagged_since` as `YYYY-MM-DD`; a value that is null (a period the report doesn't have, an unknown hint, a page that isn't flagged) is an empty cell. `status` is the stored word (`declining`), not the label. `CsvWriter` writes a cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return with a single quote before it, so a spreadsheet doesn't read a URL as a formula. The Google key, the account's address and the post titles are never in the file.
+
+*States.* *No report* or an empty table: no button; a direct request answers 409. *Not allowed:* 403, and no row is sent. *Bad argument:* 400, no file. *A very large table:* the file is as long as the rows (up to 31,000), within §10.
+
+Out of scope: choosing columns; Excel or Google Sheets files; a download of the History tab (use `wp performant-decay history`); a download by email; saving a download anywhere on the server.
+- [ ] Given the `basic` report, when Download CSV is pressed on Losing clicks, then the file has the header and exactly 4 lines, `/gone/`, `/guide-a/`, `/guide-b/` and `/new-post/` in that order, with `clicks_lost` 60, 59, 58 and 26, and the same columns and rows as `wp performant-decay list --format=csv`.
+- [ ] Given the `basic` report, when Download CSV is pressed on All pages with the filter `dip`, then the file has the header and 1 line, `/seasonal/`; with no filter it has 8 lines.
+- [ ] Given `/gone/`, then its line has `clicks` 0, `clicks_previous` 40, `clicks_year_ago` 60 and `impressions` 0; given an import compared with the previous period, then `clicks_year_ago` is an empty cell on every line.
+- [ ] Given a URL in the table that begins with `=`, then its cell in the file begins with `'=`.
+- [ ] Given 31,000 rows, then the download answers within §10, in 31 queries or fewer, and the peak memory doesn't grow with the number of rows.
+- [ ] Given a filter that matches no page, then the file is the header line alone.
+- [ ] Given no report, then the button isn't shown and a direct request answers 409 with the text above.
+- [ ] Given a subscriber, a logged-out request, a missing nonce or a nonce made for another action, then the answer is 403 and the body holds no URL of the site's pages; given `status=nonsense`, the answer is 400.
+- [ ] Given a download, then no outbound request was made, no email was sent, the database and the event log are unchanged, and the file contains neither the Google key nor the service account's address.
+- [ ] Given a check running, then the download works and holds the last report's rows.
+
 ## 9. Design
 
 - **Components** (21, one job each; CORE excluded): `Rule` (down, status, lost, hint, site_down), `Periods` (the three ranges from `end`), `Pages` (the table: staging writes, the swap, the list queries), `Finalizer` (the judging batch), `PageMatcher` (a URL to a post, the home page or `other`), `Hints` (label, fix line, guide link), `Google\Credentials` (validate, store, mask), `Google\Token` (sign, cache), `Google\Property` (match the site), `Google\Client` (the two API calls and their answers), `Jobs` (the two job definitions on CORE C5: `CheckJob`, `ImportJob`; `CheckRecord` writes what a check leaves in the run state and the event log), `Import\CsvReader` (check and read the file), `Schedule` (the weekly event and its retry), `Email` (who, what, when, `notified`), `Admin\Screen` (the three tabs and their actions), `Admin\PagesTable` (the list table of the two list tabs), `Admin\ConnectionTab` (the Connection tab's three states; its script is `assets/screen.js`), `Rest` (the routes), `Status` (the status header, Site Health info, the diagnostics block's content), `Cli`, `Lifecycle` (activation, migrations, per-site tables, uninstall, the uploads folder, the privacy-policy text).
+- **v0.2 components** (4 more, 25 in all, one job each): `History` (an entry from a report, and the list of the last 10 inside `perfdecay_report`), `Admin\HistoryTab` (the History tab), `Export\CsvWriter` (a page row to a CSV line, with the formula guard) and `Admin\Download` (the `admin-post.php` action: checks, headers, streaming). `Cli` gains the `history` command and `Admin\Screen` the fourth tab; neither is a new component.
 - **CORE:** C1, C2, C3, C4, C5, C6, C8, C12, C13. C7 is not used (F3). CORE is built inside this repo under `src/Core/`, in this plugin's namespace (CORE.md "Packaging": no shared `plugin-core` package exists; the same choice as `Lifecycle`). C6 is `Core\Events`: the log is the option `perfdecay_log`, per site, not autoloaded. C5 is `Core\Jobs`, with its scheduling on Action Scheduler or WP-Cron in `src/Core/Jobs/Queue.php` and its lock in `src/Core/Jobs/Lock.php`.
 - **No Google library.** The token is a JWT built in PHP and signed with `openssl_sign` (SHA-256). Google's hosts are class constants; no filter can change them. The dev-only lab mu-plugin answers them through `pre_http_request`.
 - **Table** `{prefix}perfdecay_pages`. At most `perfdecay_max_rows` (10,000) rows are read per period and a page is one row whatever the periods it appears in, so at most 30,000 live rows plus at most 1,000 ignored rows that outlast a report (F4), and as many staging rows while a job runs.
@@ -423,6 +481,7 @@ Indexes: unique (`url_hash`, `gen`); (`gen`, `status`, `lost`); (`gen`, `cur_cli
 | Keep data on uninstall | option `perfdecay_keep_data` (autoload off) | off | yes |
 | Network cleaned (multisite only) | network option `perfdecay_cleaned` | not set | yes |
 
+- **v0.2 stored data.** None new. `perfdecay_report` gains the key `history` (F8: at most 10 entries, under 10 KB, autoload off like the report), so it is removed on uninstall unless "Keep data", exactly as the report is, and `Lifecycle` and `uninstall.php` don't change. v0.2 needs no migration: `perfdecay_db_version` and the table are as in v0.1, and a report without `history` reads as an empty list. A download writes nothing.
 - **Hooks for developers** (public API, STANDARDS N7). Filters: `perfdecay_min_clicks`, `perfdecay_min_drop`, `perfdecay_noise` (the rule's three numbers, F1); `perfdecay_max_rows`; `perfdecay_max_ignored`; `perfdecay_capability`; `perfdecay_email_to` (the address, one string); `perfdecay_skip_url` (URL → true to leave a row out of the report). Action: `perfdecay_report_ready( array $report )`, fired after each swap with the contents of `perfdecay_report`.
 - **Admin UI.** One submenu, Tools → Content Decay (STANDARDS N2). Empty, loading and error states are in each flow of §8. No settings page (design-guidance 13): the two switches sit on the main screen. No dashboard widget, no admin-bar item, no notice outside the screen, nothing in the editor or on the posts list.
 - **Component → flows map.**
@@ -442,6 +501,8 @@ Indexes: unique (`url_hash`, `gen`); (`gen`, `status`, `lost`); (`gen`, `cur_cli
 | `src/Status.php` | F7, F3, F5 (the header conditions) | administrator |
 | `src/Cli.php` | F7 | shell user |
 | `src/Lifecycle.php` | §14 | administrator, network administrator |
+| `src/History.php`, `src/Admin/HistoryTab.php` (v0.2) | F8 | administrator, subscriber and logged-out (refused) |
+| `src/Export/CsvWriter.php`, `src/Admin/Download.php` (v0.2) | F9 | administrator, subscriber and logged-out (refused) |
 
 ## 10. Performance budget
 
@@ -459,6 +520,9 @@ Indexes: unique (`url_hash`, `gen`); (`gen`, `status`, `lost`); (`gen`, `cur_cli
 | Our screen, 5,000 rows | 8 queries of ours or fewer; under 300 ms server time (nightly) | product fixture `tests/fixtures/pages`, which seeds table rows directly |
 | Our screen, 31,000 rows (the cap, with 1,000 ignored) | 8 queries of ours or fewer, the URL search included (it scans the `url` column); under 600 ms (nightly) | the same fixture at 31,000 rows |
 | Autoloaded options | `perfdecay_db_version` only, under 100 bytes | autoload test (STANDARDS §4.3) |
+| **v0.2** The History tab and `wp performant-decay history` | no query on `perfdecay_pages` and no new option read (the screen already reads `perfdecay_report`); the swap writes the history inside the report's one write, adding at most 10 KB to it | a test counting queries on the tab; a size test on 10 entries |
+| **v0.2** Download CSV, 31,000 rows (the cap) | one query for every 1,000 rows (31 or fewer), no outbound request; flat memory (no growth with the rows); under 2 s server time (nightly); +0 queries on every other request (the action is hooked only for `admin-post.php?action=perfdecay_download`) | the 31,000-row fixture; a memory reading at 5,000 and at 31,000 rows |
+| **v0.2** Front end, other admin screens | unchanged: +0 queries, no HTTP request | the same tests as for v0.1 |
 
 ## 11. Compatibility
 
@@ -508,6 +572,10 @@ Totals of clicks: 788 current, 779 previous, 548 year-ago, so `site_down` is `no
 | F7 | Playwright `screen.spec`, `permissions.spec`; PHPUnit `StatusTest`, `RestTest`, `CliTest` | tabs, filter, search, Ignore, Cancel; the status-header table; 400, 401, 403 and 409 answers; exit codes |
 | §11 | PHPUnit multisite group `MultisiteTest` | two sites keep separate keys, tables, switches and reports; a new site gets its table; an older site gets it on first use; a deleted site leaves nothing |
 | §14 | upgrade and uninstall suites (CORE C12, C14) | the leftover scan is empty after uninstall; the Google key is gone even with "Keep data" |
+| F8 (v0.2) | PHPUnit `HistoryTest` (the entry, the cap of 10, newest first, the Change rule, bad entries, no URL in an entry, a report without `history`), `CliTest`; Playwright `history.spec` | the F8 criteria; failed and cancelled checks add nothing; the tab makes no query on the table and no request |
+| F9 (v0.2) | PHPUnit `Export/CsvWriterTest` (columns, nulls, the formula guard), `DownloadTest` (the order of checks and their codes, the filter, the header-only file, 31 queries at 31,000 rows); Playwright `download.spec` | the F9 criteria; the file equals `wp performant-decay list --format=csv` for the same rows; no write, no request, no email |
+| Must never 7, 8 (v0.2) | outbound-request logger; PHPUnit `DownloadTest`, `StringsTest` | a download and a visit to the History tab make no request; no file or tab text holds the key or the account's address |
+| §10 (v0.2) | PHPUnit budget tests on `perfdecay_report` size and the tab's queries; nightly 31,000-row download | the three v0.2 lines of §10 |
 
 Edge cases to test, each with its expected result: a site in a subdirectory (rows outside the home path are skipped); a home URL on `www` with rows on the bare domain (skipped and counted); the same path as `http` and `https` (two pages, each judged alone); a URL with a fragment or a query string (stored as given; matched to its post without them); a URL with non-ASCII characters (stored as given); a property with no data a year ago (`has_year` false, no `declining` or `slow`, the green header's extra sentence); a response of exactly 500 rows followed by an empty one (two requests, the period not cut); a page whose post was trashed since the last report (shown as `other`, no Edit link); clicks returned as `61.0` (stored as 61); a token that expires between two requests (renewed, the check completes); a check started while an import runs (409); an export with a byte-order mark and one with CRLF line ends (both read); the job runner on Action Scheduler and on plain WP-Cron (the same report).
 
@@ -516,6 +584,7 @@ Edge cases to test, each with its expected result: a site in a subdirectory (row
 - **External requests**, each started by the owner (STANDARDS N4) and listed in the readme's "External services" section with what is sent:
   - *Google*, only for these actions of the owner: saving their key, Retry and picking a property (`www.googleapis.com`, the list of properties); Check now, `wp performant-decay check`, and the weekly check once they have switched it on (`www.googleapis.com`, the Search Analytics query); and, before any of them when the cached token is older than 55 minutes, a signed token request (`oauth2.googleapis.com`). What is sent: the token request, the property's name and date ranges. What comes back: clicks, impressions and position per page of the owner's own site.
   - Nothing is ever sent to us. There is no account with us, no card and no email address collected anywhere in the plugin.
+- **v0.2:** no new outside connection, no new request and no new data. The history is counts of the owner's own report; the CSV goes only to the browser of the signed-in owner who pressed the button, and is never stored on the server. The readme's "External services" section is unchanged.
 - **Email:** the one message of F5 goes through the site's own `wp_mail()` to the site's administration address, only after the owner switched it on. It holds page titles, URLs and counts. No address is stored by the plugin.
 - **Personal data:** none stored. The rows are the site's own URLs with totals from Search Console; no search queries, no visitors. The service account's address identifies a machine account. No exporter or eraser is needed. `Lifecycle` registers privacy-policy text (CORE C13) naming Google as the outside service the owner may connect.
 - **Security beyond STANDARDS §3:** the Google key is a secret (§3.6): autoload off, write-only in the UI and REST, masked everywhere, deleted on Disconnect and always on uninstall. The token endpoint and API host are constants, so an uploaded file cannot point the plugin at another server. Uploaded JSON is capped at 16 KB and parsed with `json_decode`. An uploaded export is capped at 2 MB, checked before it is saved, stored under a random name in the plugin's own uploads folder, read as text with `fgetcsv` only, never included or executed, and deleted when its job ends. URLs from Google or from a file are escaped on output and never requested.
@@ -524,6 +593,7 @@ Edge cases to test, each with its expected result: a site in a subdirectory (row
 
 - **Activate:** creates and verifies the table (or, when a kept table exists, runs its migrations from the kept `perfdecay_db_version`) and sets `perfdecay_db_version` (failure shows on our screen, never a fatal). Makes no request and shows no notice. On a fresh install it schedules nothing. On reactivation, when `perfdecay_weekly` is on and the site is connected, it schedules the weekly event as F5 does when the switch is turned on; nothing else.
 - **Upgrade:** versioned, idempotent migrations keyed on `perfdecay_db_version` (CORE C12); v0.1 is the first version.
+- **v0.2:** upgrading from v0.1 runs no migration and changes no stored value; the history starts with the first report made afterwards (F8). Downgrading to v0.1 leaves the extra `history` key in the report, which v0.1 ignores.
 - **Deactivate:** stops a running job (its staging rows and any import file are deleted) and removes the weekly event. Keeps the table, the report, the log, the switches and the key. Reactivation is as Activate says.
 - **Uninstall:** drops the table, the event log, every option and transient, the scheduled event and the uploads folder. With "Keep data" ticked, the table, `perfdecay_report`, `perfdecay_db_version` and the log stay; the Google key is deleted regardless.
 - **Multisite:** as §11. Network deactivation walks the network's sites 100 at a time and does on each what Deactivate says. Uninstall walks all the sites in pages of 100, without a time guard. For a network too large to finish that way, the readme says to run `wp performant-decay cleanup --network` first: it does for each site what uninstall does (honouring that site's "Keep data"), then sets the network option `perfdecay_cleaned`. While that option is set, no table is created on any site, our screen shows only "This plugin's data was removed so it can be deleted. Delete the plugin, or deactivate and activate it again to start over.", and uninstall skips the walk; uninstall deletes the option, and activating the plugin again clears it.
@@ -535,6 +605,7 @@ Edge cases to test, each with its expected result: a site in a subdirectory (row
 3. **Whether the `page` dimension returns URLs with fragments or query strings for a WordPress site, and how often.** v0.1 stores them as separate pages. *Checked on recorded responses in milestone 2; if they are common, merging them is a later issue.* *2026-12-24: 0 of 20 page rows of a property we own (not a WordPress site) had a fragment or a query string. No WordPress property has been read yet, so v0.1 keeps storing them as separate pages. The shape of the answer is in `tests/fixtures/decay-lab/sets/recorded-page-excerpt.json`.*
 4. **That a service account added as a Restricted user can call `searchAnalytics/query`.** Google's help says a Restricted user can view the Performance report; the API's own page lists only the scope. *Confirmed against a real property before the F2 instructions are written.* *2026-12-24: an Owner can; Restricted is still unread.*
 5. **The guide addresses for `Hints::GUIDES`.** Until a guide exists its key shows no link.
+6. **Whether the spreadsheet programs owners use read the download's UTF-8 correctly with and without a byte-order mark** (F9). *Checked by opening the file with non-ASCII URLs in the programs we can reach before v0.2 is released; until then the file starts with the mark, which F6 also accepts on the way in.*
 
 ## 16. Sources
 
