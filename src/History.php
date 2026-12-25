@@ -20,6 +20,11 @@ final class History {
 	private const PERIODS  = array( 'current', 'previous', 'year' );
 
 	/**
+	 * The columns of `wp performant-decay history`, in order.
+	 */
+	public const FIELDS = array( 'day', 'source', 'end', 'flagged', 'steady', 'dip', 'low', 'ignored', 'clicks', 'clicks_previous', 'clicks_year_ago', 'site_down', 'cut' );
+
+	/**
 	 * One summary from a finished report.
 	 *
 	 * @param array<string,mixed> $report The report as Finalizer builds it.
@@ -151,6 +156,32 @@ final class History {
 	 */
 	public static function comparable( array $entry, ?array $below ): bool {
 		return null === $below || ( ( $entry['source'] ?? null ) === ( $below['source'] ?? null ) && ( $entry['rules'] ?? null ) == ( $below['rules'] ?? null ) ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
+	}
+
+	/**
+	 * An entry as one row of `wp performant-decay history`: the stored words, and an empty cell for null (SPEC F8).
+	 *
+	 * @param array<string,mixed> $entry An entry.
+	 * @return array<string,int|string>
+	 */
+	public static function row( array $entry ): array {
+		$counts = (array) ( $entry['counts'] ?? array() );
+		$totals = (array) ( $entry['totals'] ?? array() );
+		return array(
+			'day'             => (string) ( $entry['day'] ?? '' ),
+			'source'          => (string) ( $entry['source'] ?? '' ),
+			'end'             => (string) ( $entry['end'] ?? '' ),
+			'flagged'         => self::flagged( $entry ),
+			'steady'          => (int) ( $counts['steady'] ?? 0 ),
+			'dip'             => (int) ( $counts['dip'] ?? 0 ),
+			'low'             => (int) ( $counts['low'] ?? 0 ),
+			'ignored'         => (int) ( $counts['ignored'] ?? 0 ),
+			'clicks'          => $totals['current'] ?? '',
+			'clicks_previous' => $totals['previous'] ?? '',
+			'clicks_year_ago' => $totals['year'] ?? '',
+			'site_down'       => (string) ( $entry['site_down'] ?? 'none' ),
+			'cut'             => implode( ',', (array) ( $entry['cut'] ?? array() ) ),
+		);
 	}
 
 	/**

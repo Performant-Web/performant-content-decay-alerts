@@ -168,6 +168,33 @@ final class Cli {
 	}
 
 	/**
+	 * The counts of the last reports, newest first. Counts only: it asks Google nothing and sends nothing (SPEC §8 F8).
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--format=<format>]
+	 * : table (default), json or csv.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-decay history --format=csv
+	 *
+	 * @param array<int,string>   $args       Positional arguments (none).
+	 * @param array<string,mixed> $assoc_args Flags.
+	 */
+	public function history( $args = array(), $assoc_args = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$this->ensure_table();
+		$format = (string) ( $assoc_args['format'] ?? 'table' );
+		if ( ! in_array( $format, self::FORMATS, true ) ) {
+			/* translators: 1: what was typed, 2: the allowed formats. */
+			$this->usage_error( sprintf( __( 'Unknown format: %1$s. Use one of %2$s.', 'performant-content-decay-alerts' ), $format, implode( ', ', self::FORMATS ) ) );
+			return;
+		}
+		$rows = array_map( array( History::class, 'row' ), History::read()['entries'] );
+		\WP_CLI\Utils\format_items( $format, $rows, History::FIELDS );
+	}
+
+	/**
 	 * Remove the plugin's data from every site of a network, 100 sites at a time (SPEC §14).
 	 *
 	 * Does for each site what uninstall does, honouring that site's "Keep data", then sets the network option that stops the plugin creating anything.
