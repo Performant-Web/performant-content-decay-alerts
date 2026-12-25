@@ -99,6 +99,7 @@ final class Screen {
 		return array(
 			'losing'     => __( 'Losing clicks', 'performant-content-decay-alerts' ),
 			'all'        => __( 'All pages', 'performant-content-decay-alerts' ),
+			'history'    => __( 'History', 'performant-content-decay-alerts' ),
 			'connection' => __( 'Connection', 'performant-content-decay-alerts' ),
 		);
 	}
@@ -154,8 +155,11 @@ final class Screen {
 		if ( 'connection' === $tab ) {
 			ConnectionTab::render();
 		}
+		if ( 'history' === $tab ) {
+			HistoryTab::render();
+		}
 		$report = Pages::report();
-		if ( 'connection' !== $tab && $report ) {
+		if ( in_array( $tab, array( 'losing', 'all' ), true ) && $report ) {
 			self::report_line( $report );
 			self::table( $report, $query, 'all' === $tab );
 		}
