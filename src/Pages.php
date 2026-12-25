@@ -240,6 +240,7 @@ final class Pages {
 			$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			return false;
 		}
+		$report['history'] = History::with( History::entry( $report ), (array) ( self::report()['history'] ?? array() ) );
 		update_option( self::REPORT_OPTION, wp_json_encode( $report ), false );
 		do_action( 'perfdecay_report_ready', $report );
 		return true;
