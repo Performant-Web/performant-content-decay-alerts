@@ -281,14 +281,54 @@ final class Pages {
 	 */
 	public static function all( array $args ): array {
 		global $wpdb;
-		$status   = (string) ( $args['status'] ?? '' );
-		$search   = (string) ( $args['search'] ?? '' );
-		$orderby  = 'cur_clicks' === ( $args['orderby'] ?? '' ) ? 'cur_clicks' : 'lost';
-		$order    = 'asc' === ( $args['order'] ?? '' ) ? 'ASC' : 'DESC';
 		$per_page = max( 1, (int) ( $args['per_page'] ?? 50 ) );
 		$offset   = ( max( 1, (int) ( $args['paged'] ?? 1 ) ) - 1 ) * $per_page;
+		$where    = self::where( $args );
+		$rows     = self::chunk( $args, $offset, $per_page );
+		$n        = self::rows( $wpdb->prepare( 'SELECT COUNT(*) AS n FROM %i WHERE ', Lifecycle::table() ) . $where );
+		return array(
+			'rows'  => $rows,
+			'total' => (int) ( $n[0]['n'] ?? 0 ),
+		);
+	}
 
-		$where = 'gen = 0';
+	/**
+	 * A slice of the rows all() would list, in the same order, with no count query (the CSV download reads these).
+	 *
+	 * @param array<string,mixed> $args   As all(): status, search, orderby, order.
+	 * @param int                 $offset Rows to skip.
+	 * @param int                 $limit  Rows to read.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function chunk( array $args, int $offset, int $limit ): array {
+		global $wpdb;
+		$orderby = 'cur_clicks' === ( $args['orderby'] ?? '' ) ? 'cur_clicks' : 'lost';
+		$order   = 'asc' === ( $args['order'] ?? '' ) ? 'ASC' : 'DESC';
+		$ties    = 'lost' === $orderby ? 'cur_impr IS NULL ASC, cur_impr DESC, id ASC' : 'id ASC';
+		$sql     = $wpdb->prepare( 'SELECT * FROM %i WHERE ', Lifecycle::table() ) . self::where( $args )
+			. ' ORDER BY ' . $orderby . ' ' . $order . ', ' . $ties
+			. $wpdb->prepare( ' LIMIT %d OFFSET %d', max( 1, $limit ), max( 0, $offset ) );
+		return self::rows( $sql );
+	}
+
+	/**
+	 * Whether any live row exists.
+	 */
+	public static function has_live_rows(): bool {
+		global $wpdb;
+		return array() !== self::rows( $wpdb->prepare( 'SELECT 1 FROM %i WHERE gen = 0 LIMIT 1', Lifecycle::table() ) );
+	}
+
+	/**
+	 * The WHERE clause (already prepared) for a list's status and search.
+	 *
+	 * @param array<string,mixed> $args status and search.
+	 */
+	private static function where( array $args ): string {
+		global $wpdb;
+		$status = (string) ( $args['status'] ?? '' );
+		$search = (string) ( $args['search'] ?? '' );
+		$where  = 'gen = 0';
 		if ( 'flagged' === $status ) {
 			$where .= ' AND status IN (' . implode( ', ', array_fill( 0, count( Rule::FLAGGED ), '%s' ) ) . ')';
 			$where  = $wpdb->prepare( $where, Rule::FLAGGED ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -298,16 +338,7 @@ final class Pages {
 		if ( '' !== $search ) {
 			$where .= $wpdb->prepare( ' AND url LIKE %s', '%' . $wpdb->esc_like( $search ) . '%' );
 		}
-		$ties = 'lost' === $orderby ? 'cur_impr IS NULL ASC, cur_impr DESC, id ASC' : 'id ASC';
-		$sql  = $wpdb->prepare( 'SELECT * FROM %i WHERE ', Lifecycle::table() ) . $where
-			. ' ORDER BY ' . $orderby . ' ' . $order . ', ' . $ties
-			. $wpdb->prepare( ' LIMIT %d OFFSET %d', $per_page, $offset );
-		$rows = self::rows( $sql );
-		$n    = self::rows( $wpdb->prepare( 'SELECT COUNT(*) AS n FROM %i WHERE ', Lifecycle::table() ) . $where );
-		return array(
-			'rows'  => $rows,
-			'total' => (int) ( $n[0]['n'] ?? 0 ),
-		);
+		return $where;
 	}
 
 	/**

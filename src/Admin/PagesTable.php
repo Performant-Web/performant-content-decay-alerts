@@ -228,14 +228,41 @@ final class PagesTable extends \WP_List_Table {
 	}
 
 	/**
-	 * The status dropdown above the All pages table.
+	 * The tools above the table: the All pages status filter and the Download CSV button.
 	 *
 	 * @param string $which top or bottom.
 	 */
 	protected function extra_tablenav( $which ): void {
-		if ( ! $this->all || 'top' !== $which ) {
+		if ( 'top' !== $which ) {
 			return;
 		}
+		if ( $this->all ) {
+			$this->status_filter();
+		}
+		if ( $this->get_pagination_arg( 'total_items' ) > 0 ) {
+			echo '<div class="alignleft actions"><a class="button" href="' . esc_url( Download::url( $this->download_query() ) ) . '">' . esc_html__( 'Download CSV', 'performant-content-decay-alerts' ) . '</a></div>';
+		}
+	}
+
+	/**
+	 * The screen's arguments the file follows.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function download_query(): array {
+		$query = array( 'tab' => $this->all ? 'all' : 'losing' );
+		if ( $this->all ) {
+			foreach ( array( 'status', 's', 'orderby', 'order' ) as $key ) {
+				$query[ $key ] = (string) ( $this->query[ $key ] ?? '' );
+			}
+		}
+		return $query;
+	}
+
+	/**
+	 * The status dropdown above the All pages table.
+	 */
+	private function status_filter(): void {
 		$current = (string) ( $this->query['status'] ?? '' );
 		$options = array(
 			''        => __( 'All', 'performant-content-decay-alerts' ),
