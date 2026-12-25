@@ -11,13 +11,14 @@ const ROUTES: Array< [ string, string ] > = [
 	[ 'GET', '/google/properties' ],
 	[ 'POST', '/google/property' ],
 	[ 'POST', '/check' ],
+	[ 'POST', '/import' ],
 	[ 'POST', '/check/cancel' ],
 	[ 'GET', '/status' ],
 	[ 'POST', '/settings' ],
 	[ 'POST', '/pages/ignore' ],
 ];
 
-const BODY = { key: 'x', siteUrl: 'x', ids: [ 1 ], ignored: true };
+const BODY = { key: 'x', siteUrl: 'x', ids: [ 1 ], ignored: true, compared_with: 'previous' };
 
 test.describe( 'Permissions', () => {
 	test.beforeAll( async ( { requestUtils } ) => {

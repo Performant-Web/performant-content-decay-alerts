@@ -16,6 +16,7 @@ const REST: string[] = [
 	'/performant-decay/v1/google/properties',
 	'/performant-decay/v1/google/property',
 	'/performant-decay/v1/check',
+	'/performant-decay/v1/import',
 	'/performant-decay/v1/check/cancel',
 	'/performant-decay/v1/status',
 	'/performant-decay/v1/settings',
