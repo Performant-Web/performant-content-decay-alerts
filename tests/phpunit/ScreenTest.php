@@ -180,6 +180,19 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( '#perfdecay-import', $this->render() );
 	}
 
+	public function test_download_button_is_on_both_list_tabs_with_live_rows_only() {
+		perfdecay_test_seed_report( 'basic' );
+		foreach ( array( 'losing', 'all' ) as $tab ) {
+			$html = $this->render( array( 'tab' => $tab ) );
+			$this->assertSame( 1, substr_count( $html, 'action=perfdecay_download' ), $tab );
+			$this->assertStringContainsString( '_wpnonce=', $html );
+		}
+		perfdecay_test_empty_table();
+		foreach ( array( 'losing', 'all' ) as $tab ) {
+			$this->assertStringNotContainsString( 'perfdecay_download', $this->render( array( 'tab' => $tab ) ), $tab );
+		}
+	}
+
 	public function test_render_stays_within_eight_queries() {
 		global $wpdb;
 		perfdecay_test_seed_report( 'basic' );
