@@ -211,13 +211,16 @@ class DownloadTest extends WP_UnitTestCase {
 		perfdecay_test_empty_table();
 		perfdecay_test_seed_rows( 31000 );
 		stream_wrapper_register( 'perfdecaycount', CountingStream::class );
-		CountingStream::reset();
-		$h      = fopen( 'perfdecaycount://sink', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-		$before = $wpdb->num_queries;
-		$status = Download::stream( array( 'tab' => 'all' ), $h );
-		$used   = $wpdb->num_queries - $before;
-		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-		stream_wrapper_unregister( 'perfdecaycount' );
+		try {
+			CountingStream::reset();
+			$h      = fopen( 'perfdecaycount://sink', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+			$before = $wpdb->num_queries;
+			$status = Download::stream( array( 'tab' => 'all' ), $h );
+			$used   = $wpdb->num_queries - $before;
+			fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		} finally {
+			stream_wrapper_unregister( 'perfdecaycount' );
+		}
 		$this->assertSame( 200, $status );
 		$this->assertLessThanOrEqual( 31, $used );
 		$samples = CountingStream::$samples;
@@ -245,10 +248,10 @@ class DownloadTest extends WP_UnitTestCase {
 		$items->setAccessible( true );
 		$want = $items->invoke( new Cli(), 'flagged' );
 
+		$this->assertNotEmpty( $want );
 		list( , $lines ) = $this->fetch( 'tab=losing' );
 		$this->assertSame( array_keys( $want[0] ), $lines[0] );
 		$lines = array_slice( $lines, 1 );
-		$this->assertNotEmpty( $want );
 		$this->assertCount( count( $want ), $lines );
 		foreach ( $want as $i => $item ) {
 			$this->assertCount( 10, $lines[ $i ] );
