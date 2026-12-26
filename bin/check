@@ -293,14 +293,28 @@ check_budget() {
 	step budget budget.log 'set -e
 		w() { runuser -u www-data -- wp "$@"; }
 		net=""; [ "$(w eval "echo is_multisite() ? 1 : 0;")" = 1 ] && net=--network
-		queries() { w profile stage --fields=stage,query_count --format=csv | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"; }
+		# Deactivating the plugin deletes the Action Scheduler migration status; the next load then
+		# schedules a migration that adds about 8 queries to whichever side is measured (document-library#208).
+		# So each side settles the migration first, and the option goes back to how it started.
+		asms=action_scheduler_migration_status
+		had=0; w option get $asms >/dev/null 2>&1 && had=1
+		orig=""; [ "$had" = 1 ] && orig=$(w option get $asms)
+		restore() { if [ "$had" = 1 ]; then w option update $asms "$orig" --quiet; else w option delete $asms --quiet 2>/dev/null || true; fi; }
+		trap "w plugin activate performant-content-decay-alerts $net --quiet; restore" EXIT
+		settle() { w option update $asms complete --quiet; w cron event run --due-now --quiet; }
+		queries() { w profile stage --fields=stage,query_count --format=csv | tee /dev/stderr | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"; }
 		lower() { a=$(queries); b=$(queries); [ "$a" -le "$b" ] && echo "$a" || echo "$b"; }
-		trap "w plugin activate performant-content-decay-alerts $net --quiet" EXIT
+		settle
 		queries >/dev/null
+		echo "== active"
 		on=$(lower)
+		w profile hook --all --spotlight
 		w plugin deactivate performant-content-decay-alerts $net --quiet
+		settle
 		queries >/dev/null
+		echo "== inactive"
 		off=$(lower)
+		w profile hook --all --spotlight
 		echo "front-end queries: active $on, inactive $off"
 		[ "$on" -le "$off" ]'
 	line="$(grep -m1 '^front-end queries:' "$LOGS/budget.log" || tail -n1 "$LOGS/budget.log")"
