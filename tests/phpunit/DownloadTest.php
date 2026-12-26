@@ -8,11 +8,15 @@
 namespace Performant\ContentDecayAlerts\Tests;
 
 use Performant\ContentDecayAlerts\Admin\Download;
+use Performant\ContentDecayAlerts\Cli;
+use Performant\ContentDecayAlerts\Google\Credentials;
 use Performant\ContentDecayAlerts\Lifecycle;
 use Performant\ContentDecayAlerts\Pages;
+use Performant\ContentDecayAlerts\Tests\TestKey;
 use WP_UnitTestCase;
 
 require_once dirname( __DIR__ ) . '/fixtures/seed-report.php';
+require_once dirname( __DIR__ ) . '/fixtures/CountingStream.php';
 
 /**
  * Runs on the seeded `basic` report.
@@ -200,5 +204,61 @@ class DownloadTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $mails );
 		$this->assertSame( $report, get_option( Pages::REPORT_OPTION ) );
 		$this->assertSame( $state, get_option( 'perfdecay_state' ) );
+	}
+
+	public function test_memory_stays_flat_across_chunks(): void {
+		global $wpdb;
+		perfdecay_test_empty_table();
+		perfdecay_test_seed_rows( 31000 );
+		stream_wrapper_register( 'perfdecaycount', CountingStream::class );
+		CountingStream::reset();
+		$h      = fopen( 'perfdecaycount://sink', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$before = $wpdb->num_queries;
+		$status = Download::stream( array( 'tab' => 'all' ), $h );
+		$used   = $wpdb->num_queries - $before;
+		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		stream_wrapper_unregister( 'perfdecaycount' );
+		$this->assertSame( 200, $status );
+		$this->assertLessThanOrEqual( 31, $used );
+		$samples = CountingStream::$samples;
+		$this->assertGreaterThanOrEqual( 31, count( $samples ) );
+		$this->assertLessThan( 1048576, $samples[30] - $samples[4], 'Memory grew by ' . ( $samples[30] - $samples[4] ) . ' bytes with ' . $used . ' queries.' );
+	}
+
+	public function test_the_file_holds_neither_the_key_nor_the_address(): void {
+		Credentials::store( Credentials::parse( TestKey::json() ) );
+		$key = (array) json_decode( TestKey::json(), true );
+		$h   = fopen( 'php://memory', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$this->assertSame( 200, Download::stream( array( 'tab' => 'all' ), $h ) );
+		rewind( $h );
+		$text = (string) stream_get_contents( $h );
+		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		$this->assertNotSame( '', (string) ( $key['private_key'] ?? '' ) );
+		$this->assertNotSame( '', (string) ( $key['client_email'] ?? '' ) );
+		$this->assertStringNotContainsString( 'BEGIN PRIVATE KEY', $text );
+		$this->assertStringNotContainsString( (string) $key['private_key'], $text );
+		$this->assertStringNotContainsString( (string) $key['client_email'], $text );
+	}
+
+	public function test_losing_lines_equal_the_cli_items_in_all_ten_columns(): void {
+		$items = new \ReflectionMethod( Cli::class, 'items' );
+		$items->setAccessible( true );
+		$want = $items->invoke( new Cli(), 'flagged' );
+
+		list( , $lines ) = $this->fetch( 'tab=losing' );
+		$this->assertSame( array_keys( $want[0] ), $lines[0] );
+		$lines = array_slice( $lines, 1 );
+		$this->assertNotEmpty( $want );
+		$this->assertCount( count( $want ), $lines );
+		foreach ( $want as $i => $item ) {
+			$this->assertCount( 10, $lines[ $i ] );
+			$this->assertSame( array_map( 'strval', array_values( $item ) ), $lines[ $i ], 'Line ' . $i );
+		}
+	}
+
+	public function test_a_failed_open_has_its_own_text(): void {
+		$m = new \ReflectionMethod( Download::class, 'message' );
+		$m->setAccessible( true );
+		$this->assertSame( 'The download could not be started. Please try again.', $m->invoke( null, 500 ) );
 	}
 }

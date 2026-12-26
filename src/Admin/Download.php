@@ -64,7 +64,7 @@ final class Download {
 		}
 		$out = fopen( 'php://output', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		if ( false === $out ) {
-			wp_die( esc_html( self::message( 409 ) ), '', array( 'response' => 500 ) );
+			wp_die( esc_html( self::message( 500 ) ), '', array( 'response' => 500 ) );
 		}
 		$status = self::stream( $args, $out, array( self::class, 'send_headers' ), true );
 		if ( 200 !== $status ) {
@@ -143,9 +143,12 @@ final class Download {
 	/**
 	 * The refusal's text.
 	 *
-	 * @param int $status 400 or 409.
+	 * @param int $status 400, 409 or 500.
 	 */
 	private static function message( int $status ): string {
+		if ( 500 === $status ) {
+			return __( 'The download could not be started. Please try again.', 'performant-content-decay-alerts' );
+		}
 		return 409 === $status
 			? __( 'There is no report to download yet.', 'performant-content-decay-alerts' )
 			: __( "This download link isn't valid. Open the screen and press Download CSV again.", 'performant-content-decay-alerts' );
