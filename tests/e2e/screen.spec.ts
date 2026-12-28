@@ -1,12 +1,15 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import { testsCli } from './utils/debug-log';
+import { setPluginStatus } from './utils/main-flow';
 
 // The screen's main flow (SPEC §8 F4): the seeded `basic` report, the Losing clicks rows in order, then All pages and a search.
 const SCREEN = '/wp-admin/tools.php?page=performant-content-decay-alerts';
 const seed = ( set: string ) => testsCli( `wp eval-file wp-content/plugins/performant-content-decay-alerts/tests/fixtures/seed-report.php ${ set }` );
 
 test.describe( 'Content Decay screen', () => {
-	test.beforeAll( () => {
+	test.beforeAll( async ( { requestUtils } ) => {
+		// The seed calls the plugin's classes, so the plugin must be active first (#163).
+		await setPluginStatus( requestUtils, 'active' );
 		seed( 'basic' );
 	} );
 	test.afterAll( () => {
