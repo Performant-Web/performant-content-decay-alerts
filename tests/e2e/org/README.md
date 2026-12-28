@@ -11,13 +11,13 @@ The shared end-to-end tests every Performant plugin runs. They encode the factor
 | `security.spec.ts` | every entry point of ours refuses anonymous users, subscribers and missing or wrong nonces | present; no entry point yet, and a new one fails the spec until it is added |
 | `autoload.spec.ts` | autoloaded options grow by at most 2 KB from before a first activation to after the main flow | present |
 | `frontend-zero.spec.ts` | no added front-end queries; time recorded, not gated (row 109) | present |
-| `textdomain.spec.ts` | no early text-domain loading notices in a non-English locale; our screen's heading translated | with the first screen |
-| `a11y.spec.ts` | axe-core on each of our screens: no serious or critical violations | with the first screen |
-| `admin-visual.spec.ts` | screenshots of our screens, left-to-right and right-to-left | with the first screen |
+| `textdomain.spec.ts` | no early text-domain loading notices in a non-English locale; our screen's heading translated | present |
+| `a11y.spec.ts` | axe-core on each of our screens: no serious or critical violations | present |
+| `admin-visual.spec.ts` | screenshots of our screens, left-to-right and right-to-left | present |
 | `no-email.spec.ts` | no `wp_mail()` call SPEC does not name: with the email switch off, the main flow, Check now and WP-CLI send none; the one-per-weekly-check rule stays with PHPUnit | present |
 | `upgrade.spec.ts` | upgrading from every released version keeps data and settings | after the first release |
 
-The specs "with the first screen" are in the pilot plugins, ready to copy: [Activity Log's `tests/e2e/org/`](https://github.com/Performant-Web/performant-activity-log/tree/main/tests/e2e/org).
+`admin-visual.spec.ts` keeps its baselines in `tests/e2e/admin-visual.spec.ts-snapshots/` (`snapshotPathTemplate` in `playwright.config.ts`); the `update-baselines` label on a PR makes them again in the dev image.
 
 The test-only fixtures in `tests/e2e/fixtures/` are copied into the tests site's `mu-plugins` by the spec that needs them, and removed after it. `no-outbound.spec.ts`, `autoload.spec.ts` and `lifecycle.spec.ts` share the main flow in `tests/e2e/utils/main-flow.ts`.
 

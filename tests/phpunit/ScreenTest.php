@@ -309,6 +309,16 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'perfdecay-ignore" data-id', $all );
 	}
 
+	public function test_each_row_checkbox_has_a_label_naming_its_page() {
+		perfdecay_test_seed_report( 'basic' );
+		$html = $this->render();
+		$this->assertGreaterThanOrEqual( 4, preg_match_all( '#<input type="checkbox" name="ids\[\]" id="(perfdecay-cb-\d+)"#', $html, $boxes ), 'the row checkboxes have ids' );
+		foreach ( $boxes[1] as $id ) {
+			$this->assertMatchesRegularExpression( '#<label class="label-covers-full-cell" for="' . $id . '"><span class="screen-reader-text">Select [^<]+</span></label>#', $html, $id );
+		}
+		$this->assertStringContainsString( 'Select ' . home_url( '/gone/' ), $html );
+	}
+
 	public function test_the_ignore_actions_are_disabled_while_a_job_runs() {
 		perfdecay_test_seed_report( 'basic' );
 		Jobs::register( 'count', array( 'batch' => static fn() => array( 'done' => true ), 'cleanup' => static function () {} ) );
