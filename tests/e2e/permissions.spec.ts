@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import { setPluginStatus } from './utils/main-flow';
-import { testsCli } from './utils/debug-log';
+import { submitLoginForm } from './utils/login';
+import { testsCli, wpCli } from './utils/debug-log';
 
 // F7: a subscriber or a logged-out request gets 403 or 401 from the screen and every route (SPEC §12).
 const SCREEN = '/wp-admin/tools.php?page=performant-content-decay-alerts';
@@ -19,6 +21,16 @@ const ROUTES: Array< [ string, string ] > = [
 ];
 
 const BODY = { key: 'x', siteUrl: 'x', ids: [ 1 ], ignored: true, compared_with: 'previous' };
+const WRONG_NONCE = '0123456789';
+
+// A hash of what the plugin stores (its options and its pages table), so a failure never prints the Google key.
+function storedState(): string {
+	const options = wpCli( "option list --search='perfdecay_*' --format=json" );
+	const pages = wpCli(
+		`eval 'echo $GLOBALS["wpdb"]->get_var("SELECT COUNT(*) FROM " . $GLOBALS["wpdb"]->prefix . "perfdecay_pages");'`
+	);
+	return createHash( 'sha256' ).update( options + '|' + pages ).digest( 'hex' );
+}
 
 test.describe( 'Permissions', () => {
 	test.beforeAll( async ( { requestUtils } ) => {
@@ -54,5 +66,21 @@ test.describe( 'Permissions', () => {
 			expect( response.status(), `${ method } ${ path }` ).toBe( 401 );
 		}
 		await anon.dispose();
+	} );
+
+	test( 'an administrator with no nonce or a wrong nonce gets 401 or 403 from every route and stores nothing', async ( { browser, baseURL } ) => {
+		const context = await browser.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
+		const page = await context.newPage();
+		await submitLoginForm( page, process.env.WP_USERNAME ?? 'admin', process.env.WP_PASSWORD ?? 'password' );
+		const before = storedState();
+
+		for ( const [ method, path ] of ROUTES ) {
+			const missing = await page.request.fetch( `${ BASE }${ path }`, { method, data: BODY } );
+			expect( missing.status(), `${ method } ${ path } with no nonce` ).toBe( 401 );
+			const wrong = await page.request.fetch( `${ BASE }${ path }`, { method, headers: { 'X-WP-Nonce': WRONG_NONCE }, data: BODY } );
+			expect( wrong.status(), `${ method } ${ path } with a wrong nonce` ).toBe( 403 );
+		}
+		expect( storedState() ).toBe( before );
+		await context.close();
 	} );
 } );
