@@ -517,7 +517,7 @@ final class Pages {
 	private static function run( string $sql ): int {
 		global $wpdb;
 		$suppressed = $wpdb->suppress_errors( true );
-		$result     = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		$result     = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every caller passes a statement built with $wpdb->prepare().
 		$wpdb->suppress_errors( $suppressed );
 		return false === $result ? -1 : (int) $result;
 	}
@@ -531,7 +531,7 @@ final class Pages {
 	private static function rows( string $sql ): array {
 		global $wpdb;
 		$suppressed = $wpdb->suppress_errors( true );
-		$rows       = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		$rows       = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every caller passes a statement built with $wpdb->prepare().
 		$wpdb->suppress_errors( $suppressed );
 		return is_array( $rows ) ? $rows : array();
 	}
