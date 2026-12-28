@@ -115,3 +115,30 @@ export function securityProbe( action: 'on' | 'off' ): void {
 			: 'rm -f wp-content/mu-plugins/perfdecay-security-probe.php'
 	);
 }
+
+/**
+ * A test-only mu-plugin from tests/e2e/fixtures/<name>.php: `on` copies it into the tests site's
+ * mu-plugins as perfdecay-<name>.php, `off` removes it.
+ */
+export function muFixture( name: string, on: boolean ): void {
+	const target = `wp-content/mu-plugins/perfdecay-${ name }.php`;
+	testsCli(
+		on
+			? `mkdir -p wp-content/mu-plugins && cp wp-content/plugins/performant-content-decay-alerts/tests/e2e/fixtures/${ name }.php ${ target }`
+			: `rm -f ${ target }`
+	);
+}
+
+/**
+ * The site language: `de_DE` with a test-only German translation of our domain
+ * (tests/e2e/fixtures/performant-content-decay-alerts-de_DE.l10n.php), or back to English with the file removed.
+ */
+export function siteLanguage( locale: 'de_DE' | 'en_US' ): void {
+	// WordPress accepts a site language only if core has a translation file for it: the same file stands in.
+	const fixture = 'wp-content/plugins/performant-content-decay-alerts/tests/e2e/fixtures/performant-content-decay-alerts-de_DE.l10n.php';
+	testsCli(
+		locale === 'de_DE'
+			? `mkdir -p wp-content/languages/plugins && cp ${ fixture } wp-content/languages/plugins/ && cp ${ fixture } wp-content/languages/de_DE.l10n.php && wp option update WPLANG de_DE`
+			: "wp option update WPLANG '' && rm -f wp-content/languages/plugins/performant-content-decay-alerts-de_DE.l10n.php wp-content/languages/de_DE.l10n.php"
+	);
+}

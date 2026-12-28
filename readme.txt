@@ -111,3 +111,4 @@ WP-CLI (`wp performant-decay`):
 * `wp performant-decay import <file> --compared-with=previous|year` builds the same report from an export already on the server, with no Google key. The file is never changed.
 * Tools → Privacy offers suggested privacy-policy text that names Google Search Console and what the plugin keeps on your site.
 * Site Health → Info has a Performant Content Decay Alerts section: the report's source, date and counts, the weekly check and email settings, the last check's result and the log, never the Google key or any page address.
+* Screen readers name each checkbox in the pages table after its page ("Select <address>").

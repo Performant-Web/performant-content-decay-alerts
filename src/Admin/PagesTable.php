@@ -135,7 +135,11 @@ final class PagesTable extends \WP_List_Table {
 	 * @param array<string,mixed> $item The row.
 	 */
 	public function column_cb( $item ): string {
-		return '<input type="checkbox" name="ids[]" value="' . esc_attr( (string) $item['id'] ) . '" />';
+		$id = 'perfdecay-cb-' . (int) $item['id'];
+		/* translators: %s: the page's address. */
+		$name = sprintf( __( 'Select %s', 'performant-content-decay-alerts' ), (string) $item['url'] );
+		return '<label class="label-covers-full-cell" for="' . esc_attr( $id ) . '"><span class="screen-reader-text">' . esc_html( $name ) . '</span></label>'
+			. '<input type="checkbox" name="ids[]" id="' . esc_attr( $id ) . '" value="' . esc_attr( (string) $item['id'] ) . '" />';
 	}
 
 	/**
