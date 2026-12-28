@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import { testsCli } from './utils/debug-log';
+import { setPluginStatus } from './utils/main-flow';
 
 // The Download CSV button's main flow (SPEC §8 F9): the seeded `basic` report, the Losing clicks file, then All pages with the dip filter.
 const SCREEN = '/wp-admin/tools.php?page=performant-content-decay-alerts';
@@ -12,7 +13,9 @@ async function lines( download: import( '@playwright/test' ).Download ): Promise
 }
 
 test.describe( 'Download CSV', () => {
-	test.beforeAll( () => {
+	test.beforeAll( async ( { requestUtils } ) => {
+		// The seed calls the plugin's classes, so the plugin must be active first (#163).
+		await setPluginStatus( requestUtils, 'active' );
 		seed( 'basic' );
 	} );
 	test.afterAll( () => {

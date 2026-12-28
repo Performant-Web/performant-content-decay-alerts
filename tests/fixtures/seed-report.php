@@ -159,5 +159,9 @@ function perfdecay_test_clear_report(): void {
 
 // WP-CLI: wp eval-file tests/fixtures/seed-report.php basic|clear.
 if ( defined( 'WP_CLI' ) && WP_CLI && isset( $args[0] ) ) { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals
+	// Without the plugin loaded its classes don't exist; say so instead of a fatal that hides the cause (#163).
+	if ( ! class_exists( Lifecycle::class ) ) {
+		WP_CLI::error( 'The plugin is not active on this site, so the seed cannot run. Activate performant-content-decay-alerts first.' );
+	}
 	'clear' === $args[0] ? perfdecay_test_clear_report() : perfdecay_test_seed_report( $args[0] );
 }
