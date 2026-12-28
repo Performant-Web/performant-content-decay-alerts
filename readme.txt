@@ -17,19 +17,23 @@ A page is listed when, compared with the 28 days before, it had at least 10 clic
 
 On the screen (Tools → Content Decay) you get:
 
+* four tabs: Losing clicks (the pages that have started losing clicks, with a status for each page), All pages, History, and Connection;
 * the list of pages, with an Edit link for each post and a status for each page;
 * Check now, to read Search Console and make a new list;
+* Upload an export on the Connection tab, to make a list with no Google key;
 * Check every week and Email me when pages start losing clicks, both off until you switch them on;
 * Ignore, to leave a page out of the list;
-* the WP-CLI commands `check`, `list` and `cleanup --network`;
+* History, the counts of the last 10 reports;
+* Download CSV, above the Losing clicks and All pages tables, for what the tab shows;
+* the WP-CLI commands `check`, `import`, `list`, `history` and `cleanup --network`;
 * Copy diagnostics, at the foot of every tab, for a support request.
 
-What it doesn't do: it uses no AI and gives no score. It doesn't edit your posts. It sends nothing to us. The only requests it makes are to Google, and only when you ask for them or when a weekly check you have switched on runs.
+What it doesn't do: it uses no AI and gives no score. It doesn't edit your posts. It sends nothing to us. The only requests it makes to other services are to Google, and only when you ask for them or when a weekly check you have switched on runs. A weekly email goes through your site's own mail to the administration address; it is not sent by us.
 
 == Installation ==
 
 1. Install the plugin and activate it. Activating makes no request to Google.
-2. Go to Tools → Content Decay → Connection. The numbered steps there use Google's own screen names. They show how to create a service account and a JSON key in your own Google Cloud project, switch on the Search Console API, and add the account's address to your property in Search Console as a Restricted user. Then paste or upload the key (16 KB at most).
+2. Go to Tools → Content Decay → Connection. The numbered steps there use Google's own screen names. They show how to create a service account and a JSON key in your own Google Cloud project, switch on the Search Console API, and add the account's address to your property in Search Console as a Restricted user. Then paste or upload the key (16 KB at most). The Google connection needs PHP's openssl extension; without it the Connection tab says so, and the upload still works.
 3. If Google finds more than one property for your site, choose the one to use.
 4. Press Check now and wait for the check to finish. Pages are judged only on final Search Console data.
 
@@ -45,7 +49,7 @@ The plugin needs only read access to your Search Console data. A key you create 
 
 = Can I try it without a Google key? =
 
-Yes. In Search Console, open Performance, compare two date ranges, export the table and upload the Pages file on the Connection tab. It reads up to 1,000 pages, as Search Console exports them. The file stays on your site and is deleted once the report is made.
+Yes. In Search Console, open Performance, compare two date ranges, export the table and upload the Pages file on the Connection tab. It reads up to 10,000 pages from the file, the same limit a check uses for each period. The file must be 2 MB at most. It stays on your site, and it is deleted when its import ends.
 
 = Does it send anything to you? =
 
@@ -88,6 +92,7 @@ Filters (for a theme or a mu-plugin; put them in `functions.php` or a plugin of 
 Action:
 
 * `perfdecay_report_ready( array $report )`: runs when a check or an import has made a new report.
+* `perfdecay_loaded`: runs once the plugin has loaded, with no arguments.
 
 WP-CLI (`wp performant-decay`):
 
@@ -99,7 +104,9 @@ WP-CLI (`wp performant-decay`):
 == Changelog ==
 
 = 0.1.0 =
-* In development.
+* First release. See which pages are losing clicks, and which to refresh first, from your own Search Console.
+* History tab and `wp performant-decay history`: the counts of the last 10 reports, with no request to Google.
+* Download CSV on the Losing clicks and All pages tabs: a file of what the tab shows, with its filter and order.
 * The Connection tab can build a report from an uploaded Search Console export, with no Google key.
 * `wp performant-decay import <file> --compared-with=previous|year` builds the same report from an export already on the server, with no Google key. The file is never changed.
 * Tools → Privacy offers suggested privacy-policy text that names Google Search Console and what the plugin keeps on your site.
