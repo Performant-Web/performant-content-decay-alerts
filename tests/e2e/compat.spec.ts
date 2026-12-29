@@ -14,12 +14,19 @@ const seed = ( set: string ) => testsCli( `wp eval-file wp-content/plugins/perfo
 
 const isInstalled = ( slug: string ) => wpCli( `plugin is-installed ${ slug } && echo yes` ).trim() === 'yes';
 
-/** The other plugin's options, name → serialized value. The pattern is one of OTHERS' constants. */
+/**
+ * The other plugin's options, name → serialized value. The pattern is one of OTHERS' constants.
+ * WP-CLI prints `[]` when nothing matches, so empty output means the command failed: throw, never read it as `{}`.
+ */
 function optionsMatching( pattern: string ): Record< string, string > {
-	return JSON.parse( wpCli( `option list --search='${ pattern }' --fields=option_name,option_value --format=json` ) || '[]' ).reduce(
-		( all: Record< string, string >, row: { option_name: string; option_value: unknown } ) => ( { ...all, [ row.option_name ]: JSON.stringify( row.option_value ) } ),
-		{}
-	);
+	const raw = wpCli( `option list --search='${ pattern }' --fields=option_name,option_value --format=json` );
+	let rows: { option_name: string; option_value: unknown }[];
+	try {
+		rows = JSON.parse( raw );
+	} catch {
+		throw new Error( `wp option list for ${ pattern } did not return JSON: ${ JSON.stringify( raw ) }` );
+	}
+	return rows.reduce( ( all: Record< string, string >, row ) => ( { ...all, [ row.option_name ]: JSON.stringify( row.option_value ) } ), {} );
 }
 
 test.describe( 'Alongside other Google plugins (SPEC §11)', () => {
@@ -44,6 +51,7 @@ test.describe( 'Alongside other Google plugins (SPEC §11)', () => {
 					await admin.visitAdminPage( screen );
 				}
 				const before = optionsMatching( other.options );
+				expect( Object.keys( before ).length, `${ other.name } has options to compare` ).toBeGreaterThan( 0 );
 				clearDebugLog();
 
 				await mainFlow( { browser, page, admin, editor, requestUtils } );
