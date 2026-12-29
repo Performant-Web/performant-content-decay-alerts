@@ -64,10 +64,10 @@ From the plugin pages, Google's documentation and the published guides read on t
 | Opportunity scoring from click loss, impression loss, ranking movement and demand | v0.1 as a plain rule, not a score: flagged or not by clicks, ranked by clicks lost, with impressions and position shown beside | F1, F4 |
 | Priority bands, expected impact and refresh-effort guidance | not doing: nothing in the Search Console numbers supports an estimate of impact or effort; the order is clicks lost | F4 |
 | Dashboard health summary | v0.1 as the status header on the plugin's own screen; no dashboard widget | F7 |
-| Scan history (its FAQ: up to 10 scan summaries) | later; v0.1 keeps the latest report, and a log of checks | F3 |
+| Scan history (its FAQ: up to 10 scan summaries) | v0.2 (F8): the summaries of the last 10 reports; v0.1 keeps the latest report, and a log of checks | F3, F8 |
 | Queue with filters | v0.1: filter by status, search by URL | F4 |
 | Saved views, owners, workflow statuses and notes on a page | later; v0.1 has Ignore | F4 |
-| CSV export | v0.1 from WP-CLI (`--format=csv`); a download button on the screen later | F7 |
+| CSV export | v0.1 from WP-CLI (`--format=csv`); a download button on the screen is v0.2 (F9) | F7, F9 |
 | Optional scheduled scans via WP-Cron | v0.1: one automatic check a week, once the owner switches it on | F5 |
 | Demo data | not doing: an uploaded export shows the site's real numbers without a connection | F6 |
 | *Its paid add-on:* alerts | v0.1: the weekly email, once switched on | F5 |
@@ -78,13 +78,13 @@ From the plugin pages, Google's documentation and the published guides read on t
 | *Stalemender:* freshness score from age, length, links, structure and broken links | not doing: v0.1 judges by search data only, and shows the post's last-updated date | F4 |
 | *Stalemender:* WP-CLI commands and developer hooks | v0.1 | F7, §9 |
 | *NicheTriage:* a report from an uploaded Search Console export, with no Google account | v0.1 | F6 |
-| *NicheTriage:* keeps the 5 latest imports | later; v0.1 keeps one report | F6 |
+| *NicheTriage:* keeps the 5 latest imports | v0.2 (F8), imports included; v0.1 keeps one report | F6, F8 |
 | *Search Engine Insights:* per-page impressions and clicks | v0.1, in the list | F4 |
 | *Search Engine Insights:* dashboard widget; keyword and country reports | not doing: Search Console and the plugins above show them | §7 |
 | *Search Engine Insights:* choose which roles see the reports | v0.1 through the `perfdecay_capability` filter | §8 |
-| Scan history (the row above marked later) | **v0.2**: the summaries of the last 10 reports, as counts, on a History tab and in WP-CLI | F8 |
-| CSV export (the row above marked later) | **v0.2**: a Download CSV button on both list tabs | F9 |
-| *NicheTriage:* keeps the 5 latest imports (the row above marked later) | **v0.2**: the summaries of the last 10 reports, imports included | F8 |
+| Scan history (see the row above it) | **v0.2**: the summaries of the last 10 reports, as counts, on a History tab and in WP-CLI | F8 |
+| CSV export (see Scan history, above) | **v0.2**: a Download CSV button on both list tabs | F9 |
+| *NicheTriage:* keeps the 5 latest imports (see the row above) | **v0.2**: the summaries of the last 10 reports, imports included | F8 |
 
 ## 5. Search keywords
 
@@ -131,7 +131,7 @@ The plugin does the whole job for one site: the list, each week, with the reason
 - **AI of any kind** (rewrite, brief, summary). "What to refresh first" is a sort order: clicks lost, largest first.
 - **A decay score, impact estimate or effort estimate.** The Search Console numbers don't support one (parity table).
 - **The search queries behind a page's drop.** Google leaves anonymized queries out of query tables, so a per-query breakdown adds up to less than the page's total (§16). Later, from support requests.
-- **History and charts.** v0.1 keeps the latest report. Search Console itself keeps 16 months.
+- **Charts.** History of the last 10 report summaries is v0.2 (F8); Search Console itself keeps 16 months.
 - **Checks more often than weekly.** The periods are 28 days long; a daily check moves each by one day.
 - **Image, video, news and Discover results.** v0.1 reads web search, the API's default.
 - **Notes, owners and "done" on a page.** v0.1 has Ignore; a to-do workflow waits for support requests.
@@ -139,6 +139,8 @@ The plugin does the whole job for one site: the list, each week, with the reason
 - **Other subdomains of a domain property, and term, author or date archives as WordPress objects.** Their URLs on this site's host are listed and judged like any page; only posts, and the home page when a static front page is set, get a title and an Edit link.
 
 **v0.2 scope** (decided 2026-12-25: v0.2 is written now and does not wait for v0.1's release). Everything in v0.1 stays as written; v0.2 adds, free like the rest:
+
+Release 0.1.0, the first on wordpress.org, ships v0.1 and v0.2 together.
 
 | Capability | In v0.2 |
 | --- | --- |
@@ -593,7 +595,7 @@ Edge cases to test, each with its expected result: a site in a subdirectory (row
 
 - **Activate:** creates and verifies the table (or, when a kept table exists, runs its migrations from the kept `perfdecay_db_version`) and sets `perfdecay_db_version` (failure shows on our screen, never a fatal). Makes no request and shows no notice. On a fresh install it schedules nothing. On reactivation, when `perfdecay_weekly` is on and the site is connected, it schedules the weekly event as F5 does when the switch is turned on; nothing else.
 - **Upgrade:** versioned, idempotent migrations keyed on `perfdecay_db_version` (CORE C12); v0.1 is the first version.
-- **v0.2:** upgrading from v0.1 runs no migration and changes no stored value; the history starts with the first report made afterwards (F8). Downgrading to v0.1 leaves the extra `history` key in the report, which v0.1 ignores.
+- **v0.2:** upgrading from v0.1 runs no migration and changes no stored value; the history starts with the first report made afterwards (F8). Downgrading to a build without F8 leaves the extra `history` key in the report, which v0.1 ignores.
 - **Deactivate:** stops a running job (its staging rows and any import file are deleted) and removes the weekly event. Keeps the table, the report, the log, the switches and the key. Reactivation is as Activate says.
 - **Uninstall:** drops the table, the event log, every option and transient, the scheduled event and the uploads folder. With "Keep data" ticked, the table, `perfdecay_report`, `perfdecay_db_version` and the log stay; the Google key is deleted regardless.
 - **Multisite:** as §11. Network deactivation walks the network's sites 100 at a time and does on each what Deactivate says. Uninstall walks all the sites in pages of 100, without a time guard. For a network too large to finish that way, the readme says to run `wp performant-decay cleanup --network` first: it does for each site what uninstall does (honouring that site's "Keep data"), then sets the network option `perfdecay_cleaned`. While that option is set, no table is created on any site, our screen shows only "This plugin's data was removed so it can be deleted. Delete the plugin, or deactivate and activate it again to start over.", and uninstall skips the walk; uninstall deletes the option, and activating the plugin again clears it.
