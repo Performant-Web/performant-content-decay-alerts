@@ -1,4 +1,5 @@
 === Performant Content Decay Alerts ===
+Contributors: performantweb
 Tags: content decay, search console, content audit, seo, traffic drop
 Requires at least: 6.8
 Tested up to: 7.2
