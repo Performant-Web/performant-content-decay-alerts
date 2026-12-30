@@ -519,7 +519,7 @@ Indexes: unique (`url_hash`, `gen`); (`gen`, `status`, `lost`); (`gen`, `cur_cli
 | An import batch | 500 lines or 20 seconds | job runner test |
 | The email | one `wp_mail()` call, in the batch that ends a weekly check | a test on that batch |
 | Idle | with the weekly check off, nothing is scheduled; with it on, one event a week | a test on the cron table |
-| Our screen, 5,000 rows | 8 queries of ours or fewer; under 300 ms server time (nightly) | product fixture `tests/fixtures/pages`, which seeds table rows directly |
+| Our screen, 5,000 rows | 8 queries of ours or fewer; under 300 ms server time (nightly) | `perfdecay_test_seed_rows()` in `tests/fixtures/seed-report.php`, which seeds table rows directly |
 | Our screen, 31,000 rows (the cap, with 1,000 ignored) | 8 queries of ours or fewer, the URL search included (it scans the `url` column); under 600 ms (nightly) | the same fixture at 31,000 rows |
 | Autoloaded options | `perfdecay_db_version` only, under 100 bytes | autoload test (STANDARDS §4.3) |
 | **v0.2** The History tab and `wp performant-decay history` | no query on `perfdecay_pages` and no new option read (the screen already reads `perfdecay_report`); the swap writes the history inside the report's one write, adding at most 10 KB to it | a test counting queries on the tab; a size test on 10 entries |
@@ -565,8 +565,8 @@ Totals of clicks: 788 current, 779 previous, 548 year-ago, so `site_down` is `no
 | Must never 3 | PHPUnit `Google/ClientTest`; outbound-request logger | no request body carries `dataState`; the current period ends on the dates answer's last day |
 | Must never 4 | PHPUnit `StringsTest`, `HintsTest` | no string or readme line contains "guarantee" or "will recover"; every hint has a label and a fix line |
 | Must never 5 | PHPUnit `StringsTest`; `bin/check` scan | the only scope string is the read-only one; the source calls no function that writes a post |
-| P6, Must never 6 | PHPUnit `EmailTest`; Playwright `fresh-install.spec` | no email with the switch off; at most one per weekly check; none from Check now, WP-CLI or an import |
-| Must never 7 | outbound-request logger; Playwright `fresh-install.spec` | activation, a post published, and a visit to every tab make no outbound request; only the two hosts appear in any suite |
+| P6, Must never 6 | PHPUnit `EmailTest`; Playwright `org/no-email.spec` | no email with the switch off; at most one per weekly check; none from Check now, WP-CLI or an import |
+| Must never 7 | outbound-request logger; Playwright `org/no-outbound.spec` | activation, a post published, and a visit to every tab make no outbound request; only the two hosts appear in any suite |
 | P5, Must never 9, F3 | PHPUnit `CheckJobTest` | every line of the F3 answer table: its stop reason, text and log entry; the last report unchanged; no staging row left |
 | Must never 10 | large fixture, nightly | read, judging and import batches stay inside §10 at 30,000 rows |
 | F1 | PHPUnit `PeriodsTest`, `RuleTest` | the period dates; the filters change the three numbers |
