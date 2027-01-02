@@ -60,9 +60,14 @@ class HintsTest extends WP_UnitTestCase {
 	}
 
 	public function test_every_guide_link_is_on_performantweb() {
-		foreach ( Hints::GUIDES as $url ) {
-			$this->assertStringStartsWith( 'https://performantweb.com/', $url );
-		}
+		// Asserts on the list of strays, so the test still counts as a check while no hint has a guide.
+		$elsewhere = array_filter(
+			Hints::GUIDES,
+			static function ( $url ) {
+				return 0 !== strpos( $url, 'https://performantweb.com/' );
+			}
+		);
+		$this->assertSame( array(), $elsewhere );
 	}
 
 	public function test_an_unknown_key_gives_nothing() {
