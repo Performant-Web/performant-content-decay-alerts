@@ -65,7 +65,7 @@ class EmailTest extends WP_UnitTestCase {
 		add_filter( 'pre_wp_mail', array( $this, 'capture' ), 10, 2 );
 		$this->set_permalink_structure( '/%postname%/' );
 		Client::$sleep = static function () {};
-		( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
+		perfdecay_accessible( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
 		CheckJob::register();
 		CheckJob::$clock = static fn() => new DateTimeImmutable( '2026-12-19 12:00:00', new DateTimeZone( 'UTC' ) );
 		update_option( Credentials::OPTION, array( 'client_email' => 'lab@example.iam.gserviceaccount.com', 'private_key' => 'unused' ), false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing

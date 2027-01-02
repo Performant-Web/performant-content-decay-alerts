@@ -32,7 +32,7 @@ class ClientTest extends WP_UnitTestCase {
 		parent::set_up();
 		$this->asked   = array();
 		Client::$sleep = static function () {};
-		( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
+		perfdecay_accessible( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
 	}
 
 	public function tear_down() {

@@ -51,7 +51,7 @@ class CsvWriterTest extends WP_UnitTestCase {
 	private function cells( string $bytes ): array {
 		$body  = substr( $bytes, strlen( CsvWriter::BOM ) );
 		$lines = explode( "\n", rtrim( $body, "\n" ) );
-		return array_map( 'str_getcsv', $lines );
+		return array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '' ), $lines );
 	}
 
 	/**

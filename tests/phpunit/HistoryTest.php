@@ -36,7 +36,7 @@ class HistoryTest extends WP_UnitTestCase {
 		Lifecycle::install();
 		$this->set_permalink_structure( '/%postname%/' );
 		Client::$sleep = static function () {};
-		( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
+		perfdecay_accessible( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
 		CheckJob::register();
 		ImportJob::register();
 		CheckJob::$clock = static fn() => new DateTimeImmutable( '2026-12-19 12:00:00', new DateTimeZone( 'UTC' ) );
