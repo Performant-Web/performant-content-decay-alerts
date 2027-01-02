@@ -60,7 +60,7 @@ class DownloadTest extends WP_UnitTestCase {
 		$text = (string) stream_get_contents( $h );
 		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		$text  = (string) preg_replace( '/^\xEF\xBB\xBF/', '', $text );
-		$lines = '' === $text ? array() : array_map( 'str_getcsv', array_filter( explode( "\n", $text ), 'strlen' ) );
+		$lines = '' === $text ? array() : array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '' ), array_filter( explode( "\n", $text ), 'strlen' ) );
 		return array( $status, $lines );
 	}
 
@@ -244,9 +244,8 @@ class DownloadTest extends WP_UnitTestCase {
 	}
 
 	public function test_losing_lines_equal_the_cli_items_in_all_ten_columns(): void {
-		$items = new \ReflectionMethod( Cli::class, 'items' );
-		$items->setAccessible( true );
-		$want = $items->invoke( new Cli(), 'flagged' );
+		$items = perfdecay_accessible( new \ReflectionMethod( Cli::class, 'items' ) );
+		$want  = $items->invoke( new Cli(), 'flagged' );
 
 		$this->assertNotEmpty( $want );
 		list( , $lines ) = $this->fetch( 'tab=losing' );
@@ -260,8 +259,7 @@ class DownloadTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_failed_open_has_its_own_text(): void {
-		$m = new \ReflectionMethod( Download::class, 'message' );
-		$m->setAccessible( true );
+		$m = perfdecay_accessible( new \ReflectionMethod( Download::class, 'message' ) );
 		$this->assertSame( 'The download could not be started. Please try again.', $m->invoke( null, 500 ) );
 	}
 }

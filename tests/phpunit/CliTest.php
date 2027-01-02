@@ -47,7 +47,7 @@ class CliTest extends WP_UnitTestCase {
 		Lifecycle::install();
 		$this->set_permalink_structure( '/%postname%/' );
 		Client::$sleep = static function () {};
-		( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
+		perfdecay_accessible( new \ReflectionProperty( Client::class, 'last' ) )->setValue( null, 0.0 );
 		CheckJob::register();
 		CheckJob::$clock = static fn() => new DateTimeImmutable( '2026-12-19 12:00:00', new DateTimeZone( 'UTC' ) );
 		WP_CLI::reset();
@@ -120,13 +120,13 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertSame( 'csv', WP_CLI::$printed['format'] );
 		$this->assertSame( self::COLUMNS, WP_CLI::$printed['fields'] );
 		$handle = fopen( 'php://memory', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		fputcsv( $handle, WP_CLI::$printed['fields'] );
+		fputcsv( $handle, WP_CLI::$printed['fields'], ',', '"', '' );
 		foreach ( WP_CLI::$printed['items'] as $item ) {
 			$this->assertSame( self::COLUMNS, array_keys( $item ) );
-			fputcsv( $handle, $item );
+			fputcsv( $handle, $item, ',', '"', '' );
 		}
 		rewind( $handle );
-		$lines = array_map( 'str_getcsv', explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
+		$lines = array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '' ), explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
 		$this->assertCount( 5, $lines );
 		$this->assertCount( 10, $lines[1] );
 		$this->assertSame( array( '/gone/', '/guide-a/', '/guide-b/', '/new-post/' ), $this->paths() );
@@ -189,13 +189,13 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertSame( 'google', WP_CLI::$printed['items'][0]['source'] );
 
 		$handle = fopen( 'php://memory', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		fputcsv( $handle, WP_CLI::$printed['fields'] );
+		fputcsv( $handle, WP_CLI::$printed['fields'], ',', '"', '' );
 		foreach ( WP_CLI::$printed['items'] as $item ) {
 			$this->assertSame( self::HISTORY_COLUMNS, array_keys( $item ) );
-			fputcsv( $handle, $item );
+			fputcsv( $handle, $item, ',', '"', '' );
 		}
 		rewind( $handle );
-		$lines = array_map( 'str_getcsv', explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
+		$lines = array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '' ), explode( "\n", trim( (string) stream_get_contents( $handle ) ) ) );
 		$this->assertCount( 3, $lines );
 		$this->assertCount( 13, $lines[1] );
 	}
