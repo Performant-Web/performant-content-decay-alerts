@@ -31,7 +31,7 @@ final class CsvWriter {
 	 */
 	public static function start( $handle ): void {
 		fwrite( $handle, self::BOM ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-		fputcsv( $handle, self::FIELDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
+		fputcsv( $handle, self::FIELDS, ',', '"', '' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
 	}
 
 	/**
@@ -47,7 +47,7 @@ final class CsvWriter {
 			foreach ( self::fields( $row, $has_year ) as $value ) {
 				$cells[] = self::guard( null === $value ? '' : (string) $value );
 			}
-			fputcsv( $handle, $cells ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
+			fputcsv( $handle, $cells, ',', '"', '' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
 		}
 	}
 
