@@ -179,6 +179,15 @@ class CsvWriterTest extends WP_UnitTestCase {
 		$this->assertSame( $url, $cells[0] );
 	}
 
+	public function test_a_backslash_before_a_quote_round_trips_as_standard_csv(): void {
+		// PHP 8.4 deprecates fputcsv() without an escape character (an error on PHP 8.5). The file is
+		// RFC 4180, with no escape character, so a quote is only ever doubled.
+		$url   = 'https://example.com/a\\"b/';
+		$cells = $this->cells( $this->file( array( $this->row( $url ) ) ) )[1];
+
+		$this->assertSame( $url, $cells[0] );
+	}
+
 	public function test_fields_maps_a_stored_row_to_the_ten_values(): void {
 		$values = CsvWriter::fields( $this->row( 'https://example.com/a/' ), true );
 
